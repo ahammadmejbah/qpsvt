@@ -7,6 +7,9 @@ authors:
     orcid: "https://orcid.org/0000-0002-8759-0589"
     affiliation: "Department of Computer Science, American International University-Bangladesh"
 version: "0.2.0"
+doi: "10.5281/zenodo.25123691"
+repository-code: "https://github.com/ahammadmejbah/qpsvt"
+url: "https://pypi.org/project/qpsvt/"
 date-released: "2026-12-12"
 license: "MIT"
 preferred-citation:

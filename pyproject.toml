@@ -25,6 +25,13 @@ classifiers = [
     "Topic :: Scientific/Engineering :: Mathematics",
 ]
 
+[project.urls]
+Homepage = "https://github.com/ahammadmejbah/qpsvt"
+Source = "https://github.com/ahammadmejbah/qpsvt"
+Issues = "https://github.com/ahammadmejbah/qpsvt/issues"
+Documentation = "https://github.com/ahammadmejbah/qpsvt/blob/main/docs/qpsvt_user_guide.pdf"
+DOI = "https://doi.org/10.5281/zenodo.25123691"
+
 [project.optional-dependencies]
 qiskit = ["qiskit>=1.0"]
 torch = ["torch>=2.0"]

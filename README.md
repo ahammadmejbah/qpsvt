@@ -11,6 +11,7 @@ Transform the generalized spectrum of a matrix pair, and compare two quantum sta
 [![Python](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12%20%7C%203.13-blue.svg)](https://pypi.org/project/qpsvt/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 [![Tests](https://img.shields.io/badge/tests-116%20passing-brightgreen.svg)](#testing)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25123691.svg)](https://doi.org/10.5281/zenodo.25123691)
 [![Code style: ruff](https://img.shields.io/badge/code%20style-ruff-261230.svg)](https://github.com/astral-sh/ruff)
 
 [Installation](#installation) ·
@@ -20,7 +21,7 @@ Transform the generalized spectrum of a matrix pair, and compare two quantum sta
 [Examples](#examples) ·
 [Citing](#citing)
 
-<img src="docs/assets/qpsvt_overview.png" alt="Generalized singular values of a pair with a singular B, a degree-61 step filter, and the transformed matrix U f(C) W*" width="100%">
+<img src="https://raw.githubusercontent.com/ahammadmejbah/qpsvt/main/docs/assets/qpsvt_overview.png" alt="Generalized singular values of a pair with a singular B, a degree-61 step filter, and the transformed matrix U f(C) W*" width="100%">
 
 </div>
 
@@ -301,7 +302,21 @@ If `qpsvt` helps your research, please cite the paper:
 }
 ```
 
-Citation metadata for the software is in [`CITATION.cff`](CITATION.cff).
+To cite the software itself (version 0.2.0 with the research code, archived on Zenodo):
+
+```bibtex
+@software{Ahammad2026qpsvt,
+  author    = {Mejbah Ahammad},
+  title     = {qpsvt: a Python package for quantum pairwise singular value transformation},
+  version   = {0.2.0},
+  year      = {2026},
+  publisher = {Zenodo},
+  doi       = {10.5281/zenodo.25123691},
+  url       = {https://doi.org/10.5281/zenodo.25123691}
+}
+```
+
+Citation metadata is also in [`CITATION.cff`](CITATION.cff).
 
 ## Author
 
