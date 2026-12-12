@@ -1,0 +1,1523 @@
+\hypertarget{introduction}{%
+\section{Introduction}\label{introduction}}
+
+\texttt{qpsvt} is a Python package for \textbf{quantum pairwise singular value
+transformation (QPSVT)}. It transforms the generalized singular values of a matrix pair
+(A, B) with the same number of columns, where B may be singular, and it estimates
+divergences between two quantum states, without inverting either matrix or either state.
+
+The package simulates the algorithm of the paper \emph{QPSVT: Quantum Pairwise Singular
+Value Transformation} \citep{Ahammad2026QPSVT} at several levels, from the exact classical
+GSVD up to a Qiskit circuit and a full simulation built from a block encoding of M = {[}A;
+B{]}. All levels sit behind one interface, designed to feel like PyTorch
+\citep{Paszke2019}:
+
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.3333}}
+  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.3333}}
+  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.3333}}@{}}
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+PyTorch
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+qpsvt
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Role
+\end{minipage} \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot
+\texttt{torch.tensor} & \texttt{qpsvt.Pair(A,\ B)} & The object every operation takes \\
+\texttt{torch.nn.Module} & \texttt{qpsvt.PairSVT(poly)} & A reusable transformation \\
+\texttt{torch.nn.functional} & \texttt{qpsvt.functional} & The same operations as plain
+functions \\
+devices (\texttt{.to("cuda")}) & backends (\texttt{.to("qiskit")}) & Where and how the
+computation is simulated \\
+\texttt{torch.nn.Parameter} & \texttt{qpsvt.nn.PairFilter} & QSP phases you can train with
+autograd \\
+\texttt{torchvision.datasets} & \texttt{qpsvt.datasets} & Test pairs and random quantum
+states \\
+\end{longtable}
+
+Every code example in this guide was run with qpsvt 0.2.0 when this document was compiled,
+and the output printed under each example is the real output of that run.
+
+\begin{notebox}\textbf{Scope.} qpsvt is a classical simulator and reference implementation. It is meant for checking the paper's claims, prototyping filters and building circuits for small instances. It claims no speed-up over classical linear algebra.\end{notebox}
+
+\hypertarget{installation}{%
+\section{Installation}\label{installation}}
+
+qpsvt needs Python 3.10 or later. The core needs only NumPy and SciPy; Qiskit and PyTorch
+are optional extras.
+
+\begin{macshell}{zsh}
+cd "E:\All Quantum\QPSVT Quantum Pairwise Singular Value Transformation"
+
+pip install ./qpsvt-lib                 # core: NumPy and SciPy
+pip install "./qpsvt-lib[qiskit]"       # + the Qiskit circuit backend
+pip install "./qpsvt-lib[torch]"        # + trainable QSP phases (qpsvt.nn)
+pip install "./qpsvt-lib[plot]"         # + plotting (qpsvt.plot, matplotlib)
+pip install "./qpsvt-lib[all,test]"     # everything, plus pytest and scikit-learn
+pip install -e "./qpsvt-lib[all,test]"  # editable install, for development
+\end{macshell}
+
+The built wheel can also be installed directly:
+
+\begin{macshell}{zsh}
+pip install qpsvt-lib/dist/qpsvt-0.2.0-py3-none-any.whl
+\end{macshell}
+
+Check the installation, and see which backends are usable on your machine:
+
+\par\noindent\begin{minipage}{\linewidth}
+\begin{maccode}[unbreakable]{check\textunderscore{}installation.py}
+import qpsvt
+print("version :", qpsvt.__version__)
+print("backends:", qpsvt.available_backends())
+\end{maccode}
+\begin{macout}[unbreakable]{zsh \textemdash{} python3 check\textunderscore{}installation.py}
+version : 0.2.0
+backends: ['exact', 'reduced', 'projector', 'polar', 'qiskit', 'full_stack']
+\end{macout}
+\end{minipage}\par\medskip
+
+Run the test suite from the package folder with \texttt{pytest} (116 tests). Tests that
+need Qiskit, PyTorch, matplotlib or scikit-learn are skipped when those packages are
+missing.
+
+\hypertarget{quick-start}{%
+\section{Quick start}\label{quick-start}}
+
+A deblurring-style pair: A is a Gaussian blur and B a first-difference operator. B is
+singular (its kernel is the constant vector), so A B\textsuperscript{−1} does not exist,
+yet the pair is perfectly well conditioned for QPSVT.
+
+\par\noindent\begin{minipage}{\linewidth}
+\begin{maccode}[unbreakable]{quick\textunderscore{}start\textunderscore{}pair.py}
+import numpy as np
+import qpsvt
+
+A, B = qpsvt.datasets.blur_difference_pair(n=32)
+pair = qpsvt.Pair(A, B)
+print(pair)
+print("kappa_M          :", round(pair.kappa, 4))
+print("top generalized singular values:", np.round(pair.mu[:4], 4))
+\end{maccode}
+\begin{macout}[unbreakable]{zsh \textemdash{} python3 quick\textunderscore{}start\textunderscore{}pair.py}
+Pair(m=32, p=31, n=32, rank=32, kappa_M=3.42, dtype=float64)
+kappa_M          : 3.4201
+top generalized singular values: [   inf 9.6905 4.1959 2.2292]
+\end{macout}
+\end{minipage}\par\medskip
+
+The first generalized singular value is infinite: the constant direction is seen by A and
+not by B. Now apply a filter. \texttt{qpsvt.poly.erf} builds an odd polynomial
+approximation of 0.8·erf(kx); \texttt{transform} runs the two-projector QSVT sequence with
+its QSP phases and returns U f(C) W*.
+
+\par\noindent\begin{minipage}{\linewidth}
+\begin{maccode}[unbreakable]{quick\textunderscore{}start\textunderscore{}transform.py}
+f = qpsvt.poly.erf(k=3.0, degree=21)
+print(f)
+
+out = pair.transform(f)                        # quantum algorithm, simulated (default backend)
+ref = pair.transform(f, backend="exact")       # classical GSVD reference
+print("output shape:", out.shape)
+print("max |simulation - reference| =", np.abs(out - ref).max())
+\end{maccode}
+\begin{macout}[unbreakable]{zsh \textemdash{} python3 quick\textunderscore{}start\textunderscore{}transform.py}
+Polynomial(name='erf(k=3.0)', degree=21, parity=odd, sup=0.8000)
+output shape: (32, 32)
+max |simulation - reference| = 7.951972413877684e-15
+\end{macout}
+\end{minipage}\par\medskip
+
+\hypertarget{concepts}{%
+\section{Concepts}\label{concepts}}
+
+\hypertarget{the-pair-and-its-cs-decomposition}{%
+\subsection{The pair and its CS decomposition}\label{the-pair-and-its-cs-decomposition}}
+
+Stack M = {[}A; B{]} and scale it so that ‖M‖ = 1, as a block encoding would. Let Q = M
+(M*M)\textsuperscript{+1/2} = {[}Q\textsubscript{1}; Q\textsubscript{2}{]} be its polar
+factor, a partial isometry onto range(M). The CS decomposition
+\citep{VanLoan1976,PaigeSaunders1981} gives
+
+\[Q_1 = U C W^{*},\qquad Q_2 = V S W^{*},\qquad C^2 + S^2 = I,\qquad \mu_i = c_i / s_i.\]
+
+The μ\textsubscript{i} are the generalized singular values of (A, B); μ\textsubscript{i} =
+∞ for a direction that A sees and B does not. The conditioning parameter is
+κ\textsubscript{M}, the ratio of the largest to the smallest \emph{nonzero} singular value
+of M. It stays finite when B (or A) is singular.
+
+\hypertarget{two-projectors}{%
+\subsection{Two projectors}\label{two-projectors}}
+
+The cosines c\textsubscript{i} are the singular values of Π\textsubscript{top}P, where P
+projects onto range(M) and Π\textsubscript{top} onto the first m coordinates. QSVT
+\citep{Gilyen2019,Martyn2021} on this pair of projectors, with alternating phase
+reflections about Π\textsubscript{top} and range(M), applies a polynomial p to every
+c\textsubscript{i}:
+
+\begin{itemize}
+\tightlist
+\item
+  \textbf{odd p} gives the m × n matrix U p(C) W*;
+\item
+  \textbf{even p} gives the n × n matrix W p(C) W* on the row space of M.
+\end{itemize}
+
+One reflection about range(M) costs O(κ\textsubscript{M} log(1/ε)) queries to a block
+encoding of M, so a degree-d transformation costs Õ(κ\textsubscript{M} d) queries, which
+the paper shows is optimal \citep{Ahammad2026QPSVT}.
+
+\hypertarget{polynomials-and-phases}{%
+\subsection{Polynomials and phases}\label{polynomials-and-phases}}
+
+QSP phases exist for a real polynomial with definite parity and \textbar p\textbar{} ≤ 1
+on {[}−1, 1{]}. qpsvt stores polynomials in the Chebyshev basis, checks both conditions,
+and solves symmetric phases (Wx convention, \citealp{Dong2021}) the first time they are
+needed.
+
+\hypertarget{the-pair-object}{%
+\section{The Pair object}\label{the-pair-object}}
+
+\texttt{qpsvt.Pair(A,\ B,\ normalise=True,\ rtol=1e-10,\ inf\_tol=1e-7)} holds the two
+matrices and caches their GSVD. \texttt{qpsvt.pair(A,\ B)} is a lowercase shorthand, like
+\texttt{torch.tensor}.
+
+\hypertarget{creating-pairs}{%
+\subsection{Creating pairs}\label{creating-pairs}}
+
+\par\noindent\begin{minipage}{\linewidth}
+\begin{maccode}[unbreakable]{creating\textunderscore{}pairs.py}
+import numpy as np
+import qpsvt
+
+rng = np.random.default_rng(0)
+p1 = qpsvt.Pair(rng.standard_normal((6, 4)), rng.standard_normal((5, 4)))
+p2 = qpsvt.pair(*qpsvt.datasets.random_pair(m=12, p=10, n=8, seed=1))
+p3 = qpsvt.Pair.random(m=6, p=5, n=4, seed=3)
+
+rho, sigma = qpsvt.datasets.random_state_pair(n=4, seed=1)
+p4 = qpsvt.Pair.from_states(rho, sigma)       # (rho^{1/2}, sigma^{1/2})
+
+for p in (p1, p2, p3, p4):
+    print(p)
+\end{maccode}
+\begin{macout}[unbreakable]{zsh \textemdash{} python3 creating\textunderscore{}pairs.py}
+Pair(m=6, p=5, n=4, rank=4, kappa_M=3.108, dtype=float64)
+Pair(m=12, p=10, n=8, rank=8, kappa_M=4.662, dtype=float64)
+Pair(m=6, p=5, n=4, rank=4, kappa_M=3.047, dtype=float64)
+Pair(m=4, p=4, n=4, rank=4, kappa_M=3.127, dtype=complex128)
+\end{macout}
+\end{minipage}\par\medskip
+
+\hypertarget{properties}{%
+\subsection{Properties}\label{properties}}
+
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{(\columnwidth - 2\tabcolsep) * \real{0.5000}}
+  >{\raggedright\arraybackslash}p{(\columnwidth - 2\tabcolsep) * \real{0.5000}}@{}}
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+Attribute or method
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Meaning
+\end{minipage} \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot
+\texttt{A}, \texttt{B}, \texttt{m}, \texttt{p}, \texttt{n}, \texttt{shape}, \texttt{dtype}
+& The matrices and their sizes; \texttt{shape} is (m, p, n) \\
+\texttt{M}, \texttt{scale} & The stacked, normalised M = {[}A; B{]}, and the factor it was
+divided by \\
+\texttt{kappa} & κ\textsubscript{M} (smallest \emph{nonzero} singular value in the
+denominator) \\
+\texttt{rank} & Rank of M \\
+\texttt{c}, \texttt{s}, \texttt{mu} & Cosines, sines and generalized singular values,
+descending \\
+\texttt{principal\_angles()} & θ\textsubscript{i} = arccos c\textsubscript{i} \\
+\texttt{gsvd()} & The full \texttt{GSVD} record: \texttt{U}, \texttt{W}, \texttt{Q},
+\texttt{Rpinv}, \texttt{c}, \texttt{s}, \texttt{mu}, \texttt{m}, \texttt{rank} \\
+\texttt{projectors()} & (P, Π\textsubscript{top}) as dense matrices \\
+\texttt{feature\_directions(k)} & Orthonormal basis of the top-k generalized right
+singular directions in feature space \\
+\texttt{transform(f,\ degree=None,\ backend=None)} & The pair transformation (next
+chapter) \\
+\texttt{walk()} & Walk operator (2P − I)(2Π\textsubscript{top} − I) in the invariant
+subspace \\
+\end{longtable}
+
+\par\noindent\begin{minipage}{\linewidth}
+\begin{maccode}[unbreakable]{pair\textunderscore{}properties.py}
+pair = qpsvt.Pair.random(m=6, p=5, n=4, seed=3)
+print("shape :", pair.shape, " rank:", pair.rank, " kappa:", round(pair.kappa, 4))
+print("c     :", np.round(pair.c, 4))
+print("s     :", np.round(pair.s, 4))
+print("mu    :", np.round(pair.mu, 4))
+print("angles:", np.round(pair.principal_angles(), 4))
+
+# mu^2 are the generalized eigenvalues of (A^T A, B^T B) when B has full column rank
+import scipy.linalg as sla
+A, B = pair
+ev = np.sort(sla.eigh(A.T @ A, B.T @ B, eigvals_only=True))[::-1]
+print("mu^2 == generalized eigenvalues:", np.allclose(pair.mu ** 2, ev))
+\end{maccode}
+\begin{macout}[unbreakable]{zsh \textemdash{} python3 pair\textunderscore{}properties.py}
+shape : (6, 5, 4)  rank: 4  kappa: 3.0472
+c     : [0.9667 0.8171 0.6225 0.1413]
+s     : [0.256  0.5765 0.7826 0.99  ]
+mu    : [3.7756 1.4174 0.7955 0.1428]
+angles: [0.2589 0.6144 0.8988 1.429 ]
+mu^2 == generalized eigenvalues: True
+\end{macout}
+\end{minipage}\par\medskip
+
+\hypertarget{singular-matrices}{%
+\subsection{Singular matrices}\label{singular-matrices}}
+
+Directions that only A sees get μ = ∞; directions that only B sees get μ = 0.
+κ\textsubscript{M} stays finite in both cases.
+
+\par\noindent\begin{minipage}{\linewidth}
+\begin{maccode}[unbreakable]{singular\textunderscore{}matrices.py}
+rng = np.random.default_rng(11)
+A = rng.standard_normal((5, 6)); A[:, 1] = 0      # A does not see e_1
+B = rng.standard_normal((7, 6)); B[:, 0] = 0      # B does not see e_0: B is singular
+sp = qpsvt.Pair(A, B)
+print(sp)
+print("mu:", np.round(sp.mu, 4))
+\end{maccode}
+\begin{macout}[unbreakable]{zsh \textemdash{} python3 singular\textunderscore{}matrices.py}
+Pair(m=5, p=7, n=6, rank=6, kappa_M=3.632, dtype=float64)
+mu: [   inf 4.4232 1.184  0.5555 0.1011]
+\end{macout}
+\end{minipage}\par\medskip
+
+\hypertarget{polynomials}{%
+\section{Polynomials}\label{polynomials}}
+
+All filters are \texttt{qpsvt.poly.Polynomial} objects: a real polynomial in the Chebyshev
+basis with a definite parity. Calling one evaluates it; \texttt{.phases} returns (and
+caches) its QSP phases.
+
+\hypertarget{constructors}{%
+\subsection{Constructors}\label{constructors}}
+
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{(\columnwidth - 2\tabcolsep) * \real{0.5000}}
+  >{\raggedright\arraybackslash}p{(\columnwidth - 2\tabcolsep) * \real{0.5000}}@{}}
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+Constructor
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Polynomial
+\end{minipage} \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot
+\texttt{poly.erf(k=3.0,\ degree=21,\ scale=0.8)} & Odd: scale · erf(kx), a smooth sign \\
+\texttt{poly.sign(gap,\ eps=1e-6,\ degree=None,\ scale=0.99)} & Odd sign, ε-accurate for
+\textbar x\textbar{} ≥ gap; picks the degree if not given \\
+\texttt{poly.step(cut,\ width,\ degree,\ scale=0.99)} & Odd: keeps directions with c
+\textgreater{} cut, removes the rest \\
+\texttt{poly.threshold(cut,\ width,\ degree,\ low=0,\ high=0.99)} & Even step in
+\textbar x\textbar{} \\
+\texttt{poly.power(alpha,\ degree,\ scale=0.99)} & Even: scale ·
+\textbar x\textbar{}\textsuperscript{α} \\
+\texttt{poly.identity(scale=0.99)} & Degree 1: scale · x \\
+\texttt{poly.from\_function(f,\ degree,\ parity=None)} & Chebyshev interpolant of any
+function; parity defaults to degree mod 2 \\
+\texttt{poly.from\_coefficients(coeffs,\ parity=None)} & From Chebyshev coefficients \\
+\texttt{poly.from\_phases(phases)} & The polynomial a list of symmetric Wx phases
+implements \\
+\end{longtable}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\textwidth]{fig_filters.pdf}
+  \caption{Polynomial filters from \texttt{qpsvt.poly}, evaluated with their QSP phases. Left: odd filters,
+  which give $U p(C) W^{*}$. Right: even filters, which give $W p(C) W^{*}$, and an odd filter learned with
+  \texttt{qpsvt.nn.PairFilter} (Section~\ref{sec:torch}) that keeps the three directions with the largest
+  cosines of a blur/difference pair. It is fitted only at the cosines $c_i$ (dots), so it oscillates freely
+  between them, but it stays within $[-1, 1]$ because it is defined by its phases.}
+  \label{fig:filters}
+\end{figure}
+
+The named constructors shrink their result slightly if the interpolant overshoots 0.995,
+so their phases always exist.
+
+\par\noindent\begin{minipage}{\linewidth}
+\begin{maccode}[unbreakable]{polynomial\textunderscore{}constructors.py}
+from qpsvt import poly
+
+filters = [poly.erf(3.0, 21), poly.sign(gap=0.2, eps=1e-4), poly.step(0.5, 0.05, 41),
+           poly.threshold(0.4, 0.05, 40), poly.power(0.5, 20), poly.identity()]
+for p in filters:
+    print(p)
+\end{maccode}
+\begin{macout}[unbreakable]{zsh \textemdash{} python3 polynomial\textunderscore{}constructors.py}
+Polynomial(name='erf(k=3.0)', degree=21, parity=odd, sup=0.8000)
+Polynomial(name='sign(gap=0.2)', degree=101, parity=odd, sup=0.9908)
+Polynomial(name='step(cut=0.5)', degree=41, parity=odd, sup=0.9950)
+Polynomial(name='threshold(cut=0.4)', degree=40, parity=even, sup=0.9950)
+Polynomial(name='|x|^0.5', degree=20, parity=even, sup=0.9950)
+Polynomial(name='identity', degree=1, parity=odd, sup=0.9900)
+\end{macout}
+\end{minipage}\par\medskip
+
+\hypertarget{evaluating-phases-and-fit-error}{%
+\subsection{Evaluating, phases and fit error}\label{evaluating-phases-and-fit-error}}
+
+\par\noindent\begin{minipage}{\linewidth}
+\begin{maccode}[unbreakable]{phases\textunderscore{}and\textunderscore{}fit\textunderscore{}error.py}
+p = poly.erf(3.0, 21)
+x = np.array([-0.5, 0.0, 0.25, 1.0])
+print("p(x)        :", np.round(p(x), 6))
+print("degree      :", p.degree, " odd:", p.is_odd, " sup |p|:", round(p.sup_norm(), 6))
+print("phases (first 4 of", len(p.phases), "):", np.round(p.phases[:4], 6))
+print("phase fit error:", p.fit_error)
+
+# the phases reproduce p through the QSP product
+print("QSP check:", np.allclose(qpsvt.qsp_wx_many(x, p.phases).real, p(x)))
+
+# round trip: phases -> polynomial
+q = poly.from_phases(p.phases)
+print("from_phases round trip:", np.allclose(q.coeffs, p.coeffs, atol=1e-10))
+\end{maccode}
+\begin{macout}[unbreakable]{zsh \textemdash{} python3 phases\textunderscore{}and\textunderscore{}fit\textunderscore{}error.py}
+p(x)        : [-0.772884  0.        0.568924  0.799983]
+degree      : 21  odd: True  sup |p|: 0.799983
+phases (first 4 of 22 ): [ 7.85396e-01  9.00000e-06 -4.40000e-05  1.94000e-04]
+phase fit error: 2.886579864025407e-15
+QSP check: True
+from_phases round trip: True
+\end{macout}
+\end{minipage}\par\medskip
+
+\hypertarget{your-own-function}{%
+\subsection{Your own function}\label{your-own-function}}
+
+A plain function becomes a polynomial with \texttt{from\_function}. If it reaches
+\textbar p\textbar{} ≥ 1, \texttt{.phases} raises an error; rescale with a number or with
+\texttt{.normalized()}.
+
+\par\noindent\begin{minipage}{\linewidth}
+\begin{maccode}[unbreakable]{custom\textunderscore{}polynomial.py}
+from scipy.special import erf
+
+g = poly.from_function(lambda x: np.tanh(4 * x), degree=31)
+print(g, " sup =", round(g.sup_norm(), 4))
+try:
+    g.phases
+except ValueError as e:
+    print("ValueError:", str(e)[:70], "...")
+
+g = g.normalized(0.95)                  # or: 0.95 * g / g.sup_norm()
+print(g, " fit error =", g.fit_error)
+
+h = 0.5 * poly.erf(2.0, 11)             # scalar multiplication keeps the parity
+print(h)
+\end{maccode}
+\begin{macout}[unbreakable]{zsh \textemdash{} python3 custom\textunderscore{}polynomial.py}
+Polynomial(name='<lambda>', degree=31, parity=odd, sup=0.9993)  sup = 0.9993
+Polynomial(name='0.9506414820919021 * <lambda>', degree=31, parity=odd, sup=0.9500)  fit error = 6.505906924303417e-14
+Polynomial(name='0.5 * erf(k=2.0)', degree=11, parity=odd, sup=0.3981)
+\end{macout}
+\end{minipage}\par\medskip
+
+\hypertarget{transforming-a-pair}{%
+\section{Transforming a pair}\label{transforming-a-pair}}
+
+\hypertarget{pair.transform}{%
+\subsection{Pair.transform}\label{pair.transform}}
+
+\texttt{pair.transform(f,\ degree=None,\ backend=None)} accepts a \texttt{Polynomial}, or
+a plain function with a \texttt{degree}. An odd polynomial returns U f(C) W* (m × n); an
+even one returns W f(C) W* (n × n).
+
+\par\noindent\begin{minipage}{\linewidth}
+\begin{maccode}[unbreakable]{pair\textunderscore{}transform.py}
+pair = qpsvt.Pair.random(m=6, p=5, n=4, seed=3)
+g = pair.gsvd()
+
+odd = pair.transform(poly.erf(3.0, 15))
+even = pair.transform(poly.power(0.5, 16))
+print("odd  ->", odd.shape, "  even ->", even.shape)
+
+# the degree-1 identity gives back U C W* (times its scale 0.99)
+I1 = pair.transform(poly.identity())
+print("identity == 0.99 U C W*:", np.allclose(I1, 0.99 * (g.U * g.c) @ g.W.T))
+
+# a plain function needs a degree
+cube = pair.transform(lambda x: 0.7 * x ** 3, degree=3)
+print("f(c) = 0.7 c^3 :", np.allclose(cube, (g.U * 0.7 * g.c ** 3) @ g.W.T))
+\end{maccode}
+\begin{macout}[unbreakable]{zsh \textemdash{} python3 pair\textunderscore{}transform.py}
+odd  -> (6, 4)   even -> (4, 4)
+identity == 0.99 U C W*: True
+f(c) = 0.7 c^3 : True
+\end{macout}
+\end{minipage}\par\medskip
+
+\hypertarget{pairsvt-a-reusable-module}{%
+\subsection{PairSVT: a reusable module}\label{pairsvt-a-reusable-module}}
+
+\texttt{qpsvt.PairSVT} holds one polynomial and its cached phases, like an
+\texttt{nn.Module} holds its weights. Call it with a \texttt{Pair} or with
+\texttt{(A,\ B)}; \texttt{.to(backend)} moves it to another backend;
+\texttt{.apply(pair,\ x)} multiplies the result by a vector.
+
+\par\noindent\begin{minipage}{\linewidth}
+\begin{maccode}[unbreakable]{pairsvt\textunderscore{}module.py}
+lowpass = qpsvt.PairSVT(poly.step(cut=0.5, width=0.03, degree=101))
+print(lowpass)
+
+blur = qpsvt.Pair(*qpsvt.datasets.blur_difference_pair(n=16))
+out = lowpass(blur)                                  # or lowpass(A, B)
+kept = int((blur.c > 0.5).sum())
+print("directions with c > 0.5:", kept, "   rank of output:", np.linalg.matrix_rank(out, tol=0.1))
+
+x = np.ones(blur.n)
+print("apply to a vector, first 3 entries:", np.round(lowpass.apply(blur, x)[:3], 5))
+
+# a module built directly from QSP phases
+T = qpsvt.PairSVT(phases=poly.erf(3.0, 15).phases)
+print("degree:", T.degree, " ", T.poly)
+\end{maccode}
+\begin{macout}[unbreakable]{zsh \textemdash{} python3 pairsvt\textunderscore{}module.py}
+PairSVT(Polynomial(name='step(cut=0.5)', degree=101, parity=odd, sup=0.9921), backend='reduced')
+directions with c > 0.5: 3    rank of output: 3
+apply to a vector, first 3 entries: [1.06379 1.04482 1.02253]
+degree: 15   Polynomial(name='from_phases', degree=15, parity=odd, sup=0.8001)
+\end{macout}
+\end{minipage}\par\medskip
+
+\texttt{qpsvt.Compose} runs several modules on the same pair and returns a list of
+outputs:
+
+\par\noindent\begin{minipage}{\linewidth}
+\begin{maccode}[unbreakable]{compose\textunderscore{}modules.py}
+bank = qpsvt.Compose(qpsvt.PairSVT(poly.erf(3.0, 15)), qpsvt.PairSVT(poly.power(0.5, 16)))
+outs = bank(pair)
+print(len(bank), "modules ->", [o.shape for o in outs])
+\end{maccode}
+\begin{macout}[unbreakable]{zsh \textemdash{} python3 compose\textunderscore{}modules.py}
+2 modules -> [(6, 4), (4, 4)]
+\end{macout}
+\end{minipage}\par\medskip
+
+\hypertarget{the-functional-interface}{%
+\subsection{The functional interface}\label{the-functional-interface}}
+
+\texttt{qpsvt.functional} (imported as \texttt{F}, like \texttt{torch.nn.functional}) does
+the same without objects.
+
+\par\noindent\begin{minipage}{\linewidth}
+\begin{maccode}[unbreakable]{functional\textunderscore{}interface.py}
+import qpsvt.functional as F
+
+A, B = qpsvt.datasets.random_pair(m=6, p=5, n=4, seed=3)
+print("kappa :", round(F.kappa(A, B), 4))
+print("mu    :", np.round(F.generalized_singular_values(A, B), 4))
+print("angles:", np.round(F.principal_angles(A, B), 4))
+out = F.pair_svt(A, B, poly.erf(3.0, 15))
+print("pair_svt:", out.shape, " same as Pair.transform:", np.allclose(out, qpsvt.Pair(A, B).transform(poly.erf(3.0, 15))))
+y = F.filter_apply(A, B, np.ones(4), lambda x: 0.5 * x, degree=1)
+print("filter_apply:", np.round(y, 5))
+\end{maccode}
+\begin{macout}[unbreakable]{zsh \textemdash{} python3 functional\textunderscore{}interface.py}
+kappa : 3.0472
+mu    : [3.7756 1.4174 0.7955 0.1428]
+angles: [0.2589 0.6144 0.8988 1.429 ]
+pair_svt: (6, 4)  same as Pair.transform: True
+filter_apply: [-0.16274 -0.33137  0.33932 -0.3157   0.08551  0.19706]
+\end{macout}
+\end{minipage}\par\medskip
+
+\hypertarget{backends}{%
+\section{Backends}\label{backends}}
+
+All backends compute the same matrix, at different levels of simulation.
+
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.3333}}
+  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.3333}}
+  >{\raggedright\arraybackslash}p{(\columnwidth - 4\tabcolsep) * \real{0.3333}}@{}}
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+Backend
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+What is simulated
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Parity
+\end{minipage} \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot
+\texttt{exact} & Classical GSVD, p applied to the cosines (the reference; no phases) &
+odd, even \\
+\texttt{reduced} (default) & Two-projector QSVT with the QSP phases, exactly, in the
+invariant subspace of dimension at most m + n & odd, even \\
+\texttt{projector} & The same sequence on the full (m + p)-dimensional register, then
+map-back & odd \\
+\texttt{polar} & Ordinary QSVT on the top block of the polar factor Q & odd \\
+\texttt{qiskit} & A Qiskit circuit with projector oracles, simulated as an
+\texttt{Operator} & odd \\
+\texttt{full\_stack} & Every layer from a unitary dilation of M: threshold-QSVT
+reflection, controlled projectors, LCU & odd \\
+\end{longtable}
+
+\texttt{qiskit} and \texttt{full\_stack} simulate full unitaries; keep them to a few
+qubits.
+
+\hypertarget{comparing-backends}{%
+\subsection{Comparing backends}\label{comparing-backends}}
+
+\par\noindent\begin{minipage}{\linewidth}
+\begin{maccode}[unbreakable]{comparing\textunderscore{}backends.py}
+tiny = qpsvt.Pair.random(m=4, p=4, n=3, seed=7)
+f = poly.erf(3.0, 9)
+ref = tiny.transform(f, backend="exact")
+for name in ["reduced", "projector", "polar", "qiskit", "full_stack"]:
+    err = np.abs(tiny.transform(f, backend=name) - ref).max()
+    print(f"{name:>10}: max error {err:.2e}")
+\end{maccode}
+\begin{macout}[unbreakable]{zsh \textemdash{} python3 comparing\textunderscore{}backends.py}
+   reduced: max error 4.52e-15
+ projector: max error 6.11e-16
+     polar: max error 3.22e-15
+    qiskit: max error 8.33e-16
+full_stack: max error 6.20e-04
+\end{macout}
+\end{minipage}\par\medskip
+
+\texttt{full\_stack} builds the reflection about range(M) itself, from a threshold
+polynomial of M, so its error reflects that polynomial's accuracy (below
+10\textsuperscript{−3} here).
+
+\hypertarget{default-backend-and-moving-modules}{%
+\subsection{Default backend and moving modules}\label{default-backend-and-moving-modules}}
+
+\par\noindent\begin{minipage}{\linewidth}
+\begin{maccode}[unbreakable]{default\textunderscore{}backend.py}
+print("default:", qpsvt.get_default_backend())
+qpsvt.set_default_backend("exact")
+print("default:", qpsvt.get_default_backend())
+qpsvt.set_default_backend("reduced")
+
+T = qpsvt.PairSVT(poly.erf(3.0, 9))
+print(T.to("polar"))
+\end{maccode}
+\begin{macout}[unbreakable]{zsh \textemdash{} python3 default\textunderscore{}backend.py}
+default: reduced
+default: exact
+PairSVT(Polynomial(name='erf(k=3.0)', degree=9, parity=odd, sup=0.8061), backend='polar')
+\end{macout}
+\end{minipage}\par\medskip
+
+\hypertarget{adding-a-backend}{%
+\subsection{Adding a backend}\label{adding-a-backend}}
+
+A backend is any function \texttt{fn(pair,\ poly)} that returns the output matrix.
+Register it with the parities it supports.
+
+\par\noindent\begin{minipage}{\linewidth}
+\begin{maccode}[unbreakable]{custom\textunderscore{}backend.py}
+def scaled_exact(pair, p):
+    """Example backend: the exact result, computed directly from the GSVD."""
+    g = pair.gsvd()
+    return (g.U * p(g.c)) @ g.W.conj().T
+
+qpsvt.register_backend("my_backend", scaled_exact, parities=(1,))
+print("my_backend" in qpsvt.available_backends())
+print(np.allclose(tiny.transform(f, backend="my_backend"), ref))
+\end{maccode}
+\begin{macout}[unbreakable]{zsh \textemdash{} python3 custom\textunderscore{}backend.py}
+True
+True
+\end{macout}
+\end{minipage}\par\medskip
+
+\hypertarget{the-qiskit-circuit}{%
+\subsection{The Qiskit circuit}\label{the-qiskit-circuit}}
+
+\texttt{qpsvt.circuit.build\_circuit(A,\ B,\ phases)} returns the Qiskit
+\citep{Qiskit2024} \texttt{QuantumCircuit} itself: system qubits, one ancilla for the
+projector-controlled phases and one LCU qubit for the real part.
+
+\par\noindent\begin{minipage}{\linewidth}
+\begin{maccode}[unbreakable]{qiskit\textunderscore{}circuit.py}
+from qpsvt.circuit import build_circuit
+
+qc, n_sys, m = build_circuit(tiny.A, tiny.B, poly.erf(3.0, 3).phases)
+print("system qubits:", n_sys, "  total qubits:", qc.num_qubits, "  depth:", qc.depth())
+print("gate counts:", dict(qc.count_ops()))
+\end{maccode}
+\begin{macout}[unbreakable]{zsh \textemdash{} python3 qiskit\textunderscore{}circuit.py}
+system qubits: 3   total qubits: 5   depth: 12
+gate counts: {'unitary': 6, 'crz_o0': 3, 'crz': 3, 'h': 2}
+\end{macout}
+\end{minipage}\par\medskip
+
+\hypertarget{comparing-quantum-states}{%
+\section{Comparing quantum states}\label{comparing-quantum-states}}
+
+With A = ρ\textsuperscript{1/2} and B = σ\textsuperscript{1/2}, the μ\textsubscript{i}²
+are the eigenvalues of σ\textsuperscript{−1/2}ρσ\textsuperscript{−1/2} on the common
+support, and μ\textsubscript{i} = ∞ on directions of supp(ρ) outside supp(σ).
+\texttt{qpsvt.divergences} computes divergences, including the maximal f-divergences
+\citep{Matsumoto2018}, from this pair, with no inverse of ρ or σ, so σ may be singular and
+the supports may differ.
+
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{(\columnwidth - 2\tabcolsep) * \real{0.5000}}
+  >{\raggedright\arraybackslash}p{(\columnwidth - 2\tabcolsep) * \real{0.5000}}@{}}
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+Function
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Quantity
+\end{minipage} \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot
+\texttt{dmax(rho,\ sigma)} & D\textsubscript{max}(ρ‖σ) = log min\{λ : ρ ≤ λσ\}; ∞ if supp
+ρ ⊄ supp σ \\
+\texttt{hilbert\_metric(rho,\ sigma)} & D\textsubscript{max}(ρ‖σ) +
+D\textsubscript{max}(σ‖ρ) \\
+\texttt{max\_f\_divergence(rho,\ sigma,\ g,\ g\_inf=None,\ method="exact")} &
+Tr{[}σ\textsuperscript{1/2} g(σ\textsuperscript{−1/2}ρσ\textsuperscript{−1/2})
+σ\textsuperscript{1/2}{]} \\
+\texttt{geometric\_renyi\_quasi(rho,\ sigma,\ alpha)} & \ensuremath{\hat{Q}}\textsubscript{α} = Tr{[}σ
+(σ\textsuperscript{−1/2}ρσ\textsuperscript{−1/2})\textsuperscript{α}{]}, 0 \textless{} α
+\textless{} 1 \\
+\texttt{geometric\_renyi(rho,\ sigma,\ alpha)} & \ensuremath{\hat{D}}\textsubscript{α} = log
+\ensuremath{\hat{Q}}\textsubscript{α} / (α − 1) \\
+\texttt{perspective(rho,\ sigma,\ g)} & The direct formula (inverts σ); a classical
+cross-check \\
+\end{longtable}
+
+All logarithms are natural. The f-divergences use the identity Tr{[}(ρ + σ) W h(C) W*{]}
+with h(c) = (1 − c²) g(c² / (1 − c²)), an even pair transformation.
+
+\hypertarget{full-rank-states}{%
+\subsection{Full-rank states}\label{full-rank-states}}
+
+\par\noindent\begin{minipage}{\linewidth}
+\begin{maccode}[unbreakable]{full\textunderscore{}rank\textunderscore{}divergences.py}
+from qpsvt import divergences as D
+
+rho, sigma = qpsvt.datasets.random_state_pair(n=5, seed=2)
+print("D_max(rho||sigma)  =", round(D.dmax(rho, sigma), 6))
+print("Hilbert metric     =", round(D.hilbert_metric(rho, sigma), 6))
+print("geometric Renyi 1/2=", round(D.geometric_renyi(rho, sigma, 0.5), 6))
+
+# cross-check against the formula that inverts sigma
+Q = D.geometric_renyi_quasi(rho, sigma, 0.5)
+P = D.perspective(rho, sigma, np.sqrt)
+print("Q_1/2 via the pair =", round(Q, 10), "  via sigma^{-1/2}:", round(P, 10))
+\end{maccode}
+\begin{macout}[unbreakable]{zsh \textemdash{} python3 full\textunderscore{}rank\textunderscore{}divergences.py}
+D_max(rho||sigma)  = 4.963746
+Hilbert metric     = 9.952874
+geometric Renyi 1/2= 1.550143
+Q_1/2 via the pair = 0.4606708423   via sigma^{-1/2}: 0.4606708423
+\end{macout}
+\end{minipage}\par\medskip
+
+\hypertarget{singular-ux3c3-and-different-supports}{%
+\subsection{Singular σ and different
+supports}\label{singular-ux3c3-and-different-supports}}
+
+Here ρ has rank 2 inside the support of σ, which has rank 4 in dimension 6.
+
+\par\noindent\begin{minipage}{\linewidth}
+\begin{maccode}[unbreakable]{singular\textunderscore{}sigma\textunderscore{}divergences.py}
+rho, sigma = qpsvt.datasets.random_state_pair(n=6, rank_rho=2, rank_sigma=4, seed=5, nested=True)
+print("D_max(rho||sigma) =", round(D.dmax(rho, sigma), 6))
+print("D_max(sigma||rho) =", D.dmax(sigma, rho), "  (supp sigma is not inside supp rho)")
+print("geometric Renyi   =", round(D.geometric_renyi(rho, sigma, 0.5), 6))
+
+# relative entropy-type g grows superlinearly: infinite unless you give its recession constant
+g = lambda t: t * np.log(np.clip(t, 1e-300, None))
+print("max f-divergence (sigma||rho), g = t log t:", D.max_f_divergence(sigma, rho, g))
+\end{maccode}
+\begin{macout}[unbreakable]{zsh \textemdash{} python3 singular\textunderscore{}sigma\textunderscore{}divergences.py}
+D_max(rho||sigma) = 1.75719
+D_max(sigma||rho) = inf   (supp sigma is not inside supp rho)
+geometric Renyi   = 1.378958
+max f-divergence (sigma||rho), g = t log t: inf
+\end{macout}
+\end{minipage}\par\medskip
+
+\hypertarget{through-the-quantum-transformation}{%
+\subsection{Through the quantum transformation}\label{through-the-quantum-transformation}}
+
+\texttt{method="qsvt"} builds an even polynomial of the given degree for h and runs it
+through a backend. The error falls as the degree grows.
+
+\par\noindent\begin{minipage}{\linewidth}
+\begin{maccode}[unbreakable]{qsvt\textunderscore{}divergence\textunderscore{}estimate.py}
+exact = D.geometric_renyi_quasi(rho, sigma, 0.5)
+for d in (10, 40, 160):
+    est = D.geometric_renyi_quasi(rho, sigma, 0.5, method="qsvt", degree=d)
+    print(f"degree {d:>3}: {est:.8f}   error {abs(est - exact):.2e}")
+\end{maccode}
+\begin{macout}[unbreakable]{zsh \textemdash{} python3 qsvt\textunderscore{}divergence\textunderscore{}estimate.py}
+degree  10: 0.50647096   error 4.63e-03
+degree  40: 0.50245468   error 6.17e-04
+degree 160: 0.50182728   error 1.01e-05
+\end{macout}
+\end{minipage}\par\medskip
+
+\hypertarget{estimating-the-spectrum}{%
+\section{Estimating the spectrum}\label{estimating-the-spectrum}}
+
+The walk operator (2P − I)(2Π\textsubscript{top} − I) has eigenphases ±2θ\textsubscript{i}
+with cos θ\textsubscript{i} = c\textsubscript{i}.
+\texttt{qpsvt.estimate\_spectrum(pair,\ x=None,\ bits=8,\ shots=None,\ seed=None)} returns
+the exact t-qubit phase-estimation distribution for the input state Qx, or samples from
+it.
+
+\par\noindent\begin{minipage}{\linewidth}
+\begin{maccode}[unbreakable]{spectrum\textunderscore{}estimation.py}
+pair = qpsvt.Pair.random(m=6, p=5, n=4, seed=3)
+g = pair.gsvd()
+x = g.Rpinv @ g.W[:, 0]                      # input along the top generalized direction
+
+est = qpsvt.estimate_spectrum(pair, x=x, bits=10)
+print("true mu_1       :", round(g.mu[0], 4))
+print("most likely mu  :", round(est.mode(), 4))
+print("walk steps/shot :", est.queries)
+
+est = qpsvt.estimate_spectrum(pair, bits=6, shots=1000, seed=1)   # random input, sampled
+vals, counts = np.unique(np.round(est.samples, 2), return_counts=True)
+top = np.argsort(counts)[::-1][:4]
+print("most frequent sampled mu (value, count):", [(float(v), int(c)) for v, c in zip(vals[top], counts[top])])
+print("true mu:", np.round(pair.mu, 2), " (6 bits: resolution about 0.1 rad in the angle)")
+\end{maccode}
+\begin{macout}[unbreakable]{zsh \textemdash{} python3 spectrum\textunderscore{}estimation.py}
+true mu_1       : 3.7756
+most likely mu  : 3.7941
+walk steps/shot : 1023
+most frequent sampled mu (value, count): [(1.35, 276), (1.5, 214), (0.82, 193), (0.15, 105)]
+true mu: [3.78 1.42 0.8  0.14]  (6 bits: resolution about 0.1 rad in the angle)
+\end{macout}
+\end{minipage}\par\medskip
+
+\hypertarget{linear-discriminant-analysis}{%
+\section{Linear discriminant analysis}\label{linear-discriminant-analysis}}
+
+\texttt{qpsvt.PairLDA} is a scikit-learn \citep{Pedregosa2011} style estimator. The LDA
+directions are the top generalized right singular directions of the pair
+(H\textsubscript{b}, H\textsubscript{w}) of between-class and within-class factors, so the
+within-class scatter is never inverted and may be singular. \texttt{method="exact"} uses
+the classical GSVD; \texttt{method="qsvt"} runs an odd step filter through a backend. It
+has \texttt{fit}, \texttt{transform}, \texttt{decision\_function}, \texttt{predict} and
+\texttt{score}.
+
+\par\noindent\begin{minipage}{\linewidth}
+\begin{maccode}[unbreakable]{lda\textunderscore{}wine.py}
+from sklearn.datasets import load_wine
+from sklearn.discriminant_analysis import LinearDiscriminantAnalysis
+from sklearn.model_selection import train_test_split
+from sklearn.preprocessing import StandardScaler
+
+X, y = load_wine(return_X_y=True)
+Xtr, Xte, ytr, yte = train_test_split(X, y, test_size=0.3, stratify=y, random_state=0)
+sc = StandardScaler().fit(Xtr)
+Xtr, Xte = sc.transform(Xtr), sc.transform(Xte)
+
+for method in ("exact", "qsvt"):
+    model = qpsvt.PairLDA(method=method).fit(Xtr, ytr)
+    print(f"PairLDA {method:<5}: accuracy {model.score(Xte, yte):.4f}")
+sk = LinearDiscriminantAnalysis().fit(Xtr, ytr)
+print(f"scikit-learn : accuracy {sk.score(Xte, yte):.4f}")
+print("same predictions:", np.array_equal(qpsvt.PairLDA().fit(Xtr, ytr).predict(Xte), sk.predict(Xte)))
+print("projected shape :", model.transform(Xte).shape)
+\end{maccode}
+\begin{macout}[unbreakable]{zsh \textemdash{} python3 lda\textunderscore{}wine.py}
+PairLDA exact: accuracy 1.0000
+PairLDA qsvt : accuracy 1.0000
+scikit-learn : accuracy 1.0000
+same predictions: True
+projected shape : (54, 2)
+\end{macout}
+\end{minipage}\par\medskip
+
+More features than samples (singular within-class scatter):
+
+\par\noindent\begin{minipage}{\linewidth}
+\begin{maccode}[unbreakable]{lda\textunderscore{}singular\textunderscore{}scatter.py}
+rng = np.random.default_rng(0)
+X = np.vstack([rng.standard_normal((10, 40)), rng.standard_normal((10, 40)) + 1.5])
+y = np.r_[np.zeros(10), np.ones(10)]
+print("training accuracy:", qpsvt.PairLDA().fit(X, y).score(X, y))
+\end{maccode}
+\begin{macout}[unbreakable]{zsh \textemdash{} python3 lda\textunderscore{}singular\textunderscore{}scatter.py}
+training accuracy: 1.0
+\end{macout}
+\end{minipage}\par\medskip
+
+\hypertarget{sec:torch}{%
+\section{Trainable phases with PyTorch}\label{sec:torch}}
+
+\texttt{qpsvt.nn} (install with the \texttt{torch} extra) makes the QSP phases trainable
+parameters. Any phases the optimiser reaches implement a valid polynomial
+(\textbar p\textbar{} ≤ 1, fixed parity), so a learned filter can always be run as a
+quantum circuit.
+
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{(\columnwidth - 2\tabcolsep) * \real{0.5000}}
+  >{\raggedright\arraybackslash}p{(\columnwidth - 2\tabcolsep) * \real{0.5000}}@{}}
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+Class or function
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Role
+\end{minipage} \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot
+\texttt{qsp\_polynomial(x,\ phases)} & Re⟨0\textbar U\textsubscript{Wx}(x)\textbar0⟩,
+differentiable in x and the phases \\
+\texttt{QSPPolynomial(degree,\ init="default")} & \texttt{nn.Module} with d/2 + 1 free
+symmetric phases; \texttt{init} may be a target function (warm start) or a phase array \\
+\texttt{PairFilter(pair,\ degree,\ init="default")} & \texttt{nn.Module} whose
+\texttt{forward()} returns U p(C) W* (odd) or W p(C) W* (even); \texttt{filter\_values()}
+gives p(c\textsubscript{i}) \\
+\texttt{.phases\_numpy()}, \texttt{.to\_polynomial()} & Export the trained phases to the
+rest of qpsvt \\
+\end{longtable}
+
+\hypertarget{learning-a-filter}{%
+\subsection{Learning a filter}\label{learning-a-filter}}
+
+The goal: keep the top three generalized directions of a blur pair and remove the rest.
+
+\par\noindent\begin{minipage}{\linewidth}
+\begin{maccode}[unbreakable]{learning\textunderscore{}a\textunderscore{}filter.py}
+import torch
+from qpsvt.nn import PairFilter
+
+pair = qpsvt.Pair(*qpsvt.datasets.blur_difference_pair(n=24))
+target = torch.tensor((np.arange(len(pair.c)) < 3) * 0.9)
+
+torch.manual_seed(0)
+model = PairFilter(pair, degree=21)
+print(model)
+opt = torch.optim.Adam(model.parameters(), lr=0.05)
+for step in range(301):
+    opt.zero_grad()
+    loss = ((model.filter_values() - target) ** 2).mean()
+    loss.backward()
+    opt.step()
+    if step % 100 == 0:
+        print(f"step {step:3d}   loss {loss.item():.3e}")
+
+print("learned p(c_i), first 5:", np.round(model.filter_values().detach().numpy()[:5], 3) + 0.0)
+\end{maccode}
+\begin{macout}[unbreakable]{zsh \textemdash{} python3 learning\textunderscore{}a\textunderscore{}filter.py}
+PairFilter(
+  (qsp): QSPPolynomial(degree=21, parity=odd)
+)
+step   0   loss 1.013e-01
+step 100   loss 1.276e-05
+step 200   loss 3.389e-06
+step 300   loss 5.747e-07
+learned p(c_i), first 5: [0.9 0.9 0.9 0.  0. ]
+\end{macout}
+\end{minipage}\par\medskip
+
+\hypertarget{from-trained-phases-to-a-circuit}{%
+\subsection{From trained phases to a circuit}\label{from-trained-phases-to-a-circuit}}
+
+\par\noindent\begin{minipage}{\linewidth}
+\begin{maccode}[unbreakable]{trained\textunderscore{}phases\textunderscore{}to\textunderscore{}circuit.py}
+phases = model.phases_numpy()
+T = qpsvt.PairSVT(phases=phases, backend="reduced")
+torch_out = model().detach().numpy()
+print("max |torch - QSVT simulation| =", np.abs(torch_out - T(pair)).max())
+print("learned polynomial:", model.to_polynomial())
+\end{maccode}
+\begin{macout}[unbreakable]{zsh \textemdash{} python3 trained\textunderscore{}phases\textunderscore{}to\textunderscore{}circuit.py}
+max |torch - QSVT simulation| = 5.745404152435185e-15
+learned polynomial: Polynomial(name='from_phases', degree=21, parity=odd, sup=0.9585)
+\end{macout}
+\end{minipage}\par\medskip
+
+\hypertarget{warm-start-and-gradients}{%
+\subsection{Warm start and gradients}\label{warm-start-and-gradients}}
+
+\par\noindent\begin{minipage}{\linewidth}
+\begin{maccode}[unbreakable]{warm\textunderscore{}start\textunderscore{}and\textunderscore{}gradients.py}
+from qpsvt.nn import QSPPolynomial, qsp_polynomial
+
+m = QSPPolynomial(11, init=lambda x: 0.8 * x ** 3)       # phases solved to match the target first
+xs = torch.linspace(-1, 1, 5, dtype=torch.float64)
+print("warm-start values:", np.round(m(xs).detach().numpy(), 6))
+print("target           :", np.round(0.8 * xs.numpy() ** 3, 6))
+
+phi = torch.tensor(poly.erf(3.0, 7).phases, requires_grad=True)
+y = qsp_polynomial(torch.tensor([0.3], dtype=torch.float64), phi).sum()
+y.backward()
+print("d p(0.3) / d phases:", np.round(phi.grad.numpy(), 4))
+\end{maccode}
+\begin{macout}[unbreakable]{zsh \textemdash{} python3 warm\textunderscore{}start\textunderscore{}and\textunderscore{}gradients.py}
+warm-start values: [-0.8 -0.1  0.   0.1  0.8]
+target           : [-0.8 -0.1  0.   0.1  0.8]
+d p(0.3) / d phases: [ 0.7376 -0.709   0.4256 -0.0161 -0.0161  0.4256 -0.709   0.7376]
+\end{macout}
+\end{minipage}\par\medskip
+
+\hypertarget{visualisation}{%
+\section{Visualisation}\label{visualisation}}
+
+\texttt{qpsvt.plot} (install with the \texttt{plot} extra, which adds matplotlib) draws
+the objects of the package. Every function takes an optional \texttt{ax}, so plots can be
+combined into subplots, and returns the matplotlib \texttt{Figure}; show it with
+\texttt{plt.show()} or save it with \texttt{fig.savefig(...)}.
+
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{(\columnwidth - 2\tabcolsep) * \real{0.5000}}
+  >{\raggedright\arraybackslash}p{(\columnwidth - 2\tabcolsep) * \real{0.5000}}@{}}
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+Function
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Draws
+\end{minipage} \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot
+\texttt{plot\_filter(poly,\ pair=None,\ target=None)} & The polynomial on {[}−1, 1{]},
+evaluated through its QSP phases; with a pair, the points (c\textsubscript{i},
+p(c\textsubscript{i})) \\
+\texttt{plot\_spectrum(pair,\ kind="mu")} & Generalized singular values (log scale, ∞
+marked), cosines (\texttt{"c"}) or principal angles (\texttt{"angles"}) \\
+\texttt{plot\_matrix(M,\ part="auto")} & Heatmap of a matrix, such as the output of
+\texttt{transform}; modulus for complex matrices \\
+\texttt{plot\_vector(x,\ kind="auto")} & Bar chart of a vector; complex amplitudes
+coloured by phase; \texttt{"prob"} for \textbar x\textsubscript{k}\textbar² \\
+\texttt{plot\_qpe(estimate,\ pair=None)} & Phase-estimation distribution over the cosine,
+with the true c\textsubscript{i} \\
+\texttt{plot\_backends(pair,\ poly)} & Error of every backend against the exact result \\
+\texttt{plot\_training(losses)} & Loss curve when training phases \\
+\end{longtable}
+
+\hypertarget{spectrum-and-filter}{%
+\subsection{Spectrum and filter}\label{spectrum-and-filter}}
+
+\par\noindent\begin{minipage}{\linewidth}
+\begin{maccode}[unbreakable]{viz\textunderscore{}spectrum\textunderscore{}filter.py}
+import matplotlib.pyplot as plt
+import qpsvt
+import qpsvt.plot as qplt
+
+pair = qpsvt.Pair(*qpsvt.datasets.blur_difference_pair(n=16))
+f = qpsvt.poly.step(cut=0.5, width=0.05, degree=61)
+
+fig, axs = plt.subplots(1, 2, figsize=(9, 3.2), constrained_layout=True)
+qplt.plot_spectrum(pair, ax=axs[0])
+qplt.plot_filter(f, pair=pair, ax=axs[1])
+fig.savefig("viz_spectrum_filter.pdf")
+print("kept directions:", int((pair.c > 0.5).sum()), "of", len(pair.c))
+\end{maccode}
+\begin{macout}[unbreakable]{zsh \textemdash{} python3 viz\textunderscore{}spectrum\textunderscore{}filter.py}
+kept directions: 3 of 16
+\end{macout}
+\end{minipage}\par\medskip
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{viz_spectrum_filter.pdf}
+\caption{Output of \texttt{viz\_spectrum\_filter.py}. Left: \texttt{plot\_spectrum} of the 16-point blur/difference pair; the triangle is the infinite $\mu_1$ (constant vector, seen by $A$ only). Right: \texttt{plot\_filter} of a step filter, with the cosines $c_i$ of the pair.}
+\label{fig:viz_spectrum_filter}
+\end{figure}
+
+\hypertarget{matrices-and-vectors}{%
+\subsection{Matrices and vectors}\label{matrices-and-vectors}}
+
+\par\noindent\begin{minipage}{\linewidth}
+\begin{maccode}[unbreakable]{viz\textunderscore{}matrix\textunderscore{}vector.py}
+out = pair.transform(f)                     # U f(C) W*, 16 x 16
+x = np.ones(pair.n)
+
+fig, axs = plt.subplots(1, 2, figsize=(9, 3.4), constrained_layout=True)
+qplt.plot_matrix(out, ax=axs[0], title="U f(C) W*  (step filter)")
+qplt.plot_vector(out @ x, ax=axs[1], title="filtered vector  U f(C) W* 1")
+fig.savefig("viz_matrix_vector.pdf")
+print("output shape:", out.shape, " rank:", np.linalg.matrix_rank(out, tol=0.1))
+\end{maccode}
+\begin{macout}[unbreakable]{zsh \textemdash{} python3 viz\textunderscore{}matrix\textunderscore{}vector.py}
+output shape: (16, 16)  rank: 3
+\end{macout}
+\end{minipage}\par\medskip
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{viz_matrix_vector.pdf}
+\caption{Output of \texttt{viz\_matrix\_vector.py}: \texttt{plot\_matrix} of the transformed matrix $U f(C) W^{*}$ and \texttt{plot\_vector} of its action on the all-ones vector.}
+\label{fig:viz_matrix_vector}
+\end{figure}
+
+\hypertarget{phase-estimation-and-backends}{%
+\subsection{Phase estimation and backends}\label{phase-estimation-and-backends}}
+
+\par\noindent\begin{minipage}{\linewidth}
+\begin{maccode}[unbreakable]{viz\textunderscore{}qpe\textunderscore{}backends.py}
+small = qpsvt.Pair.random(m=6, p=5, n=4, seed=3)
+est = qpsvt.estimate_spectrum(small, bits=7, seed=0)
+tiny = qpsvt.Pair.random(m=4, p=4, n=3, seed=7)
+
+fig, axs = plt.subplots(1, 2, figsize=(9, 3.2), constrained_layout=True)
+qplt.plot_qpe(est, pair=small, ax=axs[0])
+qplt.plot_backends(tiny, qpsvt.poly.erf(3.0, 9), ax=axs[1])
+fig.savefig("viz_qpe_backends.pdf")
+print("true cosines:", np.round(small.c, 3))
+\end{maccode}
+\begin{macout}[unbreakable]{zsh \textemdash{} python3 viz\textunderscore{}qpe\textunderscore{}backends.py}
+true cosines: [0.967 0.817 0.623 0.141]
+\end{macout}
+\end{minipage}\par\medskip
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{viz_qpe_backends.pdf}
+\caption{Output of \texttt{viz\_qpe\_backends.py}. Left: \texttt{plot\_qpe}, the 7-bit phase-estimation distribution with the true cosines (dashed). Right: \texttt{plot\_backends}, the error of each backend against the exact GSVD.}
+\label{fig:viz_qpe_backends}
+\end{figure}
+
+\hypertarget{training-curve-and-quantum-states}{%
+\subsection{Training curve and quantum states}\label{training-curve-and-quantum-states}}
+
+\par\noindent\begin{minipage}{\linewidth}
+\begin{maccode}[unbreakable]{viz\textunderscore{}training\textunderscore{}state.py}
+import torch
+from qpsvt.nn import PairFilter
+
+model = PairFilter(pair, degree=21)
+opt = torch.optim.Adam(model.parameters(), lr=0.05)
+target = torch.tensor((np.arange(len(pair.c)) < 3) * 0.9)
+losses = []
+for _ in range(200):
+    opt.zero_grad()
+    loss = ((model.filter_values() - target) ** 2).mean()
+    loss.backward()
+    opt.step()
+    losses.append(loss.item())
+
+rho, sigma = qpsvt.datasets.random_state_pair(n=8, seed=1)
+w, V = np.linalg.eigh(rho)
+
+fig, axs = plt.subplots(1, 2, figsize=(9, 3.2), constrained_layout=True)
+qplt.plot_training(losses, ax=axs[0])
+qplt.plot_vector(V[:, -1], ax=axs[1], title="top eigenvector of rho (complex)")
+fig.savefig("viz_training_state.pdf")
+print(f"final loss {losses[-1]:.2e}")
+\end{maccode}
+\begin{macout}[unbreakable]{zsh \textemdash{} python3 viz\textunderscore{}training\textunderscore{}state.py}
+final loss 3.15e-11
+\end{macout}
+\end{minipage}\par\medskip
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{viz_training_state.pdf}
+\caption{Output of \texttt{viz\_training\_state.py}. Left: \texttt{plot\_training}, the loss while training QSP phases. Right: \texttt{plot\_vector} of a complex eigenvector; the bar colour shows the phase.}
+\label{fig:viz_training_state}
+\end{figure}
+
+For a circuit diagram, Qiskit draws the circuit that \texttt{qpsvt.circuit.build\_circuit}
+returns: \texttt{qc.draw("mpl")} (Qiskit's own drawer; it may need the \texttt{pylatexenc}
+package).
+
+\hypertarget{research-code-compatibility}{%
+\section{Research-code compatibility}\label{research-code-compatibility}}
+
+Every function of the research code (v1.1) is still exported under its old name, so
+existing scripts and the experiments of the paper keep working with
+\texttt{import\ qpsvt\ as\ q}.
+
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{(\columnwidth - 2\tabcolsep) * \real{0.5000}}
+  >{\raggedright\arraybackslash}p{(\columnwidth - 2\tabcolsep) * \real{0.5000}}@{}}
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+Module
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Functions
+\end{minipage} \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot
+\texttt{linalg} & \texttt{stack}, \texttt{kappa\_M}, \texttt{gsvd},
+\texttt{feature\_directions}, \texttt{projectors}, \texttt{c\_from\_projectors},
+\texttt{GSVD} \\
+\texttt{qsp} & \texttt{solve\_phases}, \texttt{qsp\_wx}, \texttt{qsp\_wx\_many},
+\texttt{qsp\_reflection}, \texttt{wx\_to\_reflection}, \texttt{cheb\_coeffs} \\
+\texttt{transform} & \texttt{qpsvt\_exact}, \texttt{qpsvt\_two\_projector},
+\texttt{qpsvt\_two\_projector\_reduced}, \texttt{qpsvt\_even\_reduced},
+\texttt{qpsvt\_even\_exact}, \texttt{sign\_sv}, \texttt{qpsvt\_polar},
+\texttt{reflection\_polynomial}, \texttt{map\_back}, \texttt{naive\_qpsvt},
+\texttt{stacked\_tikhonov}, \texttt{query\_counts} \\
+\texttt{spectrum} & \texttt{walk\_operator}, \texttt{qpe\_distribution},
+\texttt{mu\_from\_phase}, \texttt{spectral\_weights} \\
+\texttt{full\_stack} & \texttt{dilation}, \texttt{threshold\_polynomial},
+\texttt{reflection\_unitary}, \texttt{full\_stack\_block} \\
+\texttt{data} & \texttt{kp\_block\_encoding}, \texttt{pair\_from\_data},
+\texttt{kappa\_F} \\
+\texttt{circuit} & \texttt{build\_circuit}, \texttt{circuit\_block} (needs Qiskit) \\
+\texttt{examples} & \texttt{blur\_difference\_pair}, \texttt{random\_pair} \\
+\end{longtable}
+
+\par\noindent\begin{minipage}{\linewidth}
+\begin{maccode}[unbreakable]{research\textunderscore{}code\textunderscore{}api.py}
+import qpsvt as q
+from scipy.special import erf
+
+A, B = q.blur_difference_pair(n=32)
+f = lambda x: 0.8 * erf(3 * x)
+block, info = q.qpsvt_two_projector(A, B, f=f, degree=21)
+out = q.map_back(block, A, B)
+print("kappa_M:", round(q.kappa_M(A, B), 4), "  phase fit error:", info["fit_error"])
+print("old API == new API:", np.allclose(out, q.Pair(A, B).transform(q.poly.from_function(f, 21))))
+Qa, D_deg, errQ = q.sign_sv(q.stack(A, B)[0], eps=1e-6)
+print("polar factor by a degree", D_deg, "odd polynomial, error", f"{errQ:.1e}")
+print("query model:", {k: round(v) for k, v in q.query_counts(q.kappa_M(A, B), 21).items()})
+\end{maccode}
+\begin{macout}[unbreakable]{zsh \textemdash{} python3 research\textunderscore{}code\textunderscore{}api.py}
+kappa_M: 3.4201   phase fit error: 2.886579864025407e-15
+old API == new API: True
+polar factor by a degree 131 odd polynomial, error 7.9e-06
+query model: {'two_projector': 3199, 'naive': 8966, 'qsvt_single_matrix': 21}
+\end{macout}
+\end{minipage}\par\medskip
+
+\hypertarget{api-summary}{%
+\section{API summary}\label{api-summary}}
+
+The tables below are generated from the installed package: the signature and the first
+line of each docstring.
+
+\hypertarget{top-level}{%
+\subsection{Top level}\label{top-level}}
+
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{(\columnwidth - 2\tabcolsep) * \real{0.5059}}
+  >{\raggedright\arraybackslash}p{(\columnwidth - 2\tabcolsep) * \real{0.4941}}@{}}
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+Name and signature
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Description
+\end{minipage} \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot
+\texttt{Pair(A,\ B,\ normalise:\ bool\ =\ True,\ rtol:\ float\ =\ 1e-10,\ inf\_tol:\ float\ =\ 1e-07)}
+& A matrix pair (A, B): A is m x n, B is p x n.~B (and A) may be singular. \\
+\texttt{pair(A,\ B,\ **kw)} & Shorthand for Pair (like \texttt{torch.tensor}). \\
+\texttt{PairSVT(poly:\ Opt{[}Union{[}Polynomial,\ Callable{]}{]}\ =\ None,\ *,\ degree:\ Opt{[}int{]}\ =\ None,\ phases=None,\ backend:\ Opt{[}str{]}\ =\ None)}
+& Pair singular value transformation with a fixed polynomial. \\
+\texttt{Compose(*modules:\ PairSVT)} & Apply several PairSVT modules to the same pair and
+return their outputs as a list. \\
+\texttt{estimate\_spectrum(pair:\ Pair,\ x=None,\ bits:\ int\ =\ 8,\ shots:\ Opt{[}int{]}\ =\ None,\ seed:\ Opt{[}int{]}\ =\ None)}
+& Phase-estimate the generalized spectrum seen by the input state Q x. \\
+\texttt{PairLDA(n\_components:\ Opt{[}int{]}\ =\ None,\ method:\ str\ =\ exact,\ degree:\ int\ =\ 101,\ backend:\ Opt{[}str{]}\ =\ None)}
+& LDA through the pair (H\_b, H\_w). \\
+\texttt{lda\_factors(X,\ y)} & (H\_b, H\_w): rows sqrt(n\_k) (m\_k - m) for each class,
+and the centred samples X\_i - m\_\{y\_i\}. \\
+\texttt{psd\_power(X,\ p:\ float,\ tol:\ float\ =\ 1e-12)} & X\^{}p for a Hermitian PSD
+matrix, with eigenvalues below tol * max set to 0 (pseudo-power for p \textless{} 0). \\
+\texttt{available\_backends()} & Names of the backends whose optional dependencies are
+installed. \\
+\texttt{set\_default\_backend(name:\ str)} & Set the backend used when none is given (like
+\texttt{torch.set\_default\_dtype}). \\
+\texttt{get\_default\_backend()} & \\
+\texttt{register\_backend(name:\ str,\ fn:\ Callable,\ parities=(0,\ 1),\ requires:\ str\ \textbar{}\ None\ =\ None)}
+& Register \texttt{fn(pair,\ poly)\ -\textgreater{}\ ndarray} under \texttt{name} for the
+given parities. \\
+\end{longtable}
+
+\hypertarget{pair-and-pairsvt-methods}{%
+\subsection{Pair and PairSVT methods}\label{pair-and-pairsvt-methods}}
+
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{(\columnwidth - 2\tabcolsep) * \real{0.5059}}
+  >{\raggedright\arraybackslash}p{(\columnwidth - 2\tabcolsep) * \real{0.4941}}@{}}
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+Name and signature
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Description
+\end{minipage} \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot
+\texttt{Pair.from\_states(rho,\ sigma,\ **kw)} & Pair (rho\^{}\{1/2\}, sigma\^{}\{1/2\})
+of two density matrices; mu\_i\^{}2 are the eigenvalues of sigma\^{}\{-1/2\} rho
+sigma\^{}\{-1/2\} on the common support, and mu = inf outside supp(sigma). \\
+\texttt{Pair.random(m:\ int\ =\ 12,\ p:\ int\ =\ 10,\ n:\ int\ =\ 8,\ seed:\ Opt{[}int{]}\ =\ 0)}
+& \\
+\texttt{Pair.gsvd()} & Classical GSVD through the CS decomposition (cached). \\
+\texttt{Pair.principal\_angles()} & theta\_i = arccos(c\_i), ascending. \\
+\texttt{Pair.projectors()} & (P, Pi\_top): projectors onto range(M) and onto the first m
+coordinates of C\^{}(m+p). \\
+\texttt{Pair.feature\_directions(k:\ int)} & Orthonormal basis (n x k) of the top-k
+generalized right singular directions in feature space. \\
+\texttt{Pair.transform(f:\ Union{[}Polynomial,\ Callable{]},\ degree:\ Opt{[}int{]}\ =\ None,\ backend:\ Opt{[}str{]}\ =\ None)}
+& Pair transformation with polynomial f. \\
+\texttt{Pair.walk()} & Walk operator (2P - I)(2 Pi\_top - I) in the invariant subspace;
+eigenphases +-2 theta\_i. \\
+\texttt{PairSVT.forward(*args)} & \\
+\texttt{PairSVT.to(backend:\ str)} & Same transformation on another backend (like
+\texttt{module.to(device)}); returns self. \\
+\texttt{PairSVT.apply(pair:\ Pair,\ x)} & Transformation applied to a vector (or the
+columns of a matrix) x in C\^{}n. \\
+\end{longtable}
+
+\hypertarget{qpsvt.poly}{%
+\subsection{qpsvt.poly}\label{qpsvt.poly}}
+
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{(\columnwidth - 2\tabcolsep) * \real{0.5059}}
+  >{\raggedright\arraybackslash}p{(\columnwidth - 2\tabcolsep) * \real{0.4941}}@{}}
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+Name and signature
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Description
+\end{minipage} \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot
+\texttt{Polynomial(coeffs,\ parity:\ Opt{[}int{]}\ =\ None,\ name:\ str\ =\ Polynomial,\ \_phases:\ Opt{[}np.ndarray{]}\ =\ None)}
+& Real polynomial p on {[}-1, 1{]} with definite parity, in the Chebyshev basis. \\
+\texttt{from\_function(f:\ Callable,\ degree:\ int,\ parity:\ Opt{[}int{]}\ =\ None,\ name:\ Opt{[}str{]}\ =\ None)}
+& Chebyshev interpolant of f of the given degree, projected onto one parity. \\
+\texttt{from\_coefficients(coeffs,\ parity:\ Opt{[}int{]}\ =\ None,\ name=Polynomial)} &
+Polynomial from Chebyshev coefficients. \\
+\texttt{from\_phases(phases,\ name:\ str\ =\ from\_phases)} & The polynomial Re
+\textless0\textbar U\_Wx(x)\textbar0\textgreater{} that symmetric Wx phases
+(phi\_0..phi\_d) implement. \\
+\texttt{erf(k:\ float\ =\ 3.0,\ degree:\ int\ =\ 21,\ scale:\ float\ =\ 0.8)} & Odd smooth
+sign: scale * erf(k x). \\
+\texttt{sign(gap:\ float,\ eps:\ float\ =\ 1e-06,\ degree:\ Opt{[}int{]}\ =\ None,\ scale:\ float\ =\ 0.99)}
+& Odd approximation of scale * sgn(x), eps-accurate for \textbar x\textbar{} \textgreater=
+gap. \\
+\texttt{threshold(cut:\ float,\ width:\ float,\ degree:\ int,\ low:\ float\ =\ 0.0,\ high:\ float\ =\ 0.99)}
+& Even smooth step in \textbar x\textbar: about \texttt{low} for \textbar x\textbar{}
+\textless{} cut, \texttt{high} for \textbar x\textbar{} \textgreater{} cut, transition
+width \textasciitilde{} width. \\
+\texttt{step(cut:\ float,\ width:\ float,\ degree:\ int,\ scale:\ float\ =\ 0.99)} & Odd
+smooth step: about 0 for \textbar x\textbar{} \textless{} cut and scale * sgn(x) beyond
+(keeps directions with c \textgreater{} cut). \\
+\texttt{power(alpha:\ float,\ degree:\ int,\ scale:\ float\ =\ 0.99)} & Even approximation
+of scale * \textbar x\textbar\^{}alpha (alpha \textgreater{} 0). \\
+\texttt{identity(scale:\ float\ =\ 0.99)} & p(x) = scale * x (degree 1): returns U C W*,
+the cosine block itself. \\
+\texttt{Polynomial.sup\_norm()} & max \textbar p(x)\textbar{} on {[}-1, 1{]} (on a dense
+Chebyshev grid). \\
+\texttt{Polynomial.normalized(target:\ float\ =\ 0.99)} & Rescale so that max
+\textbar p\textbar{} = target (\textless{} 1). Returns (a new polynomial); see
+\texttt{.scale\_factor}. \\
+\end{longtable}
+
+\hypertarget{qpsvt.functional}{%
+\subsection{qpsvt.functional}\label{qpsvt.functional}}
+
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{(\columnwidth - 2\tabcolsep) * \real{0.5059}}
+  >{\raggedright\arraybackslash}p{(\columnwidth - 2\tabcolsep) * \real{0.4941}}@{}}
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+Name and signature
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Description
+\end{minipage} \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot
+\texttt{pair\_svt(A,\ B,\ f:\ Union{[}Polynomial,\ Callable{]},\ degree:\ Opt{[}int{]}\ =\ None,\ backend:\ Opt{[}str{]}\ =\ None,\ normalise:\ bool\ =\ True)}
+& U f(C) W* (odd f) or W f(C) W* (even f) for the pair (A, B). \\
+\texttt{generalized\_singular\_values(A,\ B)} & mu\_i = c\_i / s\_i, descending; inf where
+B does not see a direction that A sees. \\
+\texttt{kappa(A,\ B)} & kappa\_M of {[}A; B{]} (smallest NONZERO singular value in the
+denominator). \\
+\texttt{principal\_angles(A,\ B)} & \\
+\texttt{filter\_apply(A,\ B,\ x,\ f,\ degree:\ Opt{[}int{]}\ =\ None,\ backend:\ Opt{[}str{]}\ =\ None)}
+& pair\_svt(A, B, f) @ x. \\
+\end{longtable}
+
+\hypertarget{qpsvt.divergences}{%
+\subsection{qpsvt.divergences}\label{qpsvt.divergences}}
+
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{(\columnwidth - 2\tabcolsep) * \real{0.5059}}
+  >{\raggedright\arraybackslash}p{(\columnwidth - 2\tabcolsep) * \real{0.4941}}@{}}
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+Name and signature
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Description
+\end{minipage} \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot
+\texttt{dmax(rho,\ sigma,\ tol:\ float\ =\ 1e-10)} & Max-relative entropy D\_max(rho
+\textbar\textbar{} sigma) = log min\{lambda : rho \textless= lambda sigma\} (natural
+log). \\
+\texttt{hilbert\_metric(rho,\ sigma,\ tol:\ float\ =\ 1e-10)} & Hilbert projective metric
+D\_max(rho \textbar\textbar{} sigma) + D\_max(sigma \textbar\textbar{} rho). \\
+\texttt{max\_f\_divergence(rho,\ sigma,\ g:\ Callable,\ g\_inf:\ Opt{[}float{]}\ =\ None,\ method:\ str\ =\ exact,\ degree:\ int\ =\ 60,\ backend:\ Opt{[}str{]}\ =\ None,\ tol:\ float\ =\ 1e-10)}
+& Maximal f-divergence Tr{[}sigma\^{}\{1/2\} g(sigma\^{}\{-1/2\} rho sigma\^{}\{-1/2\})
+sigma\^{}\{1/2\}{]}. \\
+\texttt{geometric\_renyi(rho,\ sigma,\ alpha:\ float,\ **kw)} & Geometric Renyi divergence
+D\^{}\_alpha = log(Q\^{}\_alpha) / (alpha - 1), 0 \textless{} alpha \textless{} 1 (natural
+log). \\
+\texttt{geometric\_renyi\_quasi(rho,\ sigma,\ alpha:\ float,\ **kw)} & Geometric Renyi
+quasi-entropy Q\^{}\_alpha = Tr{[}sigma (sigma\^{}\{-1/2\} rho
+sigma\^{}\{-1/2\})\^{}alpha{]}, 0 \textless{} alpha \textless{} 1. \\
+\texttt{perspective(rho,\ sigma,\ g:\ Callable)} & Direct formula Tr{[}sigma\^{}\{1/2\}
+g(sigma\^{}\{-1/2\} rho sigma\^{}\{-1/2\}) sigma\^{}\{1/2\}{]} (needs full-rank sigma). \\
+\end{longtable}
+
+\hypertarget{qpsvt.datasets}{%
+\subsection{qpsvt.datasets}\label{qpsvt.datasets}}
+
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{(\columnwidth - 2\tabcolsep) * \real{0.5059}}
+  >{\raggedright\arraybackslash}p{(\columnwidth - 2\tabcolsep) * \real{0.4941}}@{}}
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+Name and signature
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Description
+\end{minipage} \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot
+\texttt{blur\_difference\_pair(n=64,\ width=3.0)} & A: n x n Gaussian blur (rows
+normalised); B: (n-1) x n first-difference operator (rank n-1). \\
+\texttt{random\_pair(m=12,\ p=10,\ n=8,\ seed=0)} & Random Gaussian pair with the same
+number of columns. \\
+\texttt{random\_state(n:\ int,\ rank:\ Opt{[}int{]}\ =\ None,\ seed:\ Opt{[}int{]}\ =\ None,\ spread:\ float\ =\ 0.0,\ support=None)}
+& Random n x n density matrix of the given rank (default full). \\
+\texttt{random\_state\_pair(n:\ int\ =\ 8,\ rank\_rho:\ Opt{[}int{]}\ =\ None,\ rank\_sigma:\ Opt{[}int{]}\ =\ None,\ seed:\ Opt{[}int{]}\ =\ 0,\ nested:\ bool\ =\ False)}
+& Two random states; with nested=True rho lives inside supp(sigma) (so D\_max is
+finite). \\
+\end{longtable}
+
+\hypertarget{qpsvt.nn-pytorch}{%
+\subsection{qpsvt.nn (PyTorch)}\label{qpsvt.nn-pytorch}}
+
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{(\columnwidth - 2\tabcolsep) * \real{0.5059}}
+  >{\raggedright\arraybackslash}p{(\columnwidth - 2\tabcolsep) * \real{0.4941}}@{}}
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+Name and signature
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Description
+\end{minipage} \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot
+\texttt{qsp\_polynomial(x:\ torch.Tensor,\ phases:\ torch.Tensor)} & Re
+\textless0\textbar U\_Wx(x)\textbar0\textgreater{} for Wx phases phi\_0..phi\_d,
+differentiable in both x and phases. \\
+\texttt{QSPPolynomial(degree:\ int,\ init=default)} & A degree-d polynomial parametrised
+by symmetric QSP phases (d//2 + 1 free parameters). \\
+\texttt{PairFilter(pair:\ Pair,\ degree:\ int,\ init=default)} & Trainable pair
+transformation: forward() returns U p(C) W* (odd degree) or W p(C) W* (even). \\
+\end{longtable}
+
+\hypertarget{qpsvt.plot-matplotlib}{%
+\subsection{qpsvt.plot (matplotlib)}\label{qpsvt.plot-matplotlib}}
+
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{(\columnwidth - 2\tabcolsep) * \real{0.5059}}
+  >{\raggedright\arraybackslash}p{(\columnwidth - 2\tabcolsep) * \real{0.4941}}@{}}
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+Name and signature
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Description
+\end{minipage} \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot
+\texttt{plot\_filter(poly,\ pair:\ Opt{[}Pair{]}\ =\ None,\ degree:\ Opt{[}int{]}\ =\ None,\ through\_phases:\ bool\ =\ True,\ target=None,\ ax=None,\ label:\ Opt{[}str{]}\ =\ None)}
+& The polynomial p on {[}-1, 1{]}; with \texttt{pair}, also the points (c\_i, p(c\_i)) it
+applies to. \\
+\texttt{plot\_spectrum(pair:\ Pair,\ kind:\ str\ =\ mu,\ ax=None,\ log:\ Opt{[}bool{]}\ =\ None)}
+& Generalized spectrum of a pair. \\
+\texttt{plot\_matrix(M,\ ax=None,\ title:\ Opt{[}str{]}\ =\ None,\ cmap:\ str\ =\ RdBu\_r,\ part:\ str\ =\ auto,\ colorbar:\ bool\ =\ True)}
+& Heatmap of a matrix (for example the output of \texttt{pair.transform}). \\
+\texttt{plot\_vector(x,\ ax=None,\ title:\ Opt{[}str{]}\ =\ None,\ kind:\ str\ =\ auto,\ labels:\ Opt{[}Sequence{]}\ =\ None)}
+& Bar chart of a vector or of the amplitudes of a state. \\
+\texttt{plot\_qpe(estimate,\ pair:\ Opt{[}Pair{]}\ =\ None,\ ax=None)} & Phase-estimation
+outcome distribution (from \texttt{qpsvt.estimate\_spectrum}) over the cosine c, with the
+true cosines of \texttt{pair} as dashed lines if it is given. \\
+\texttt{plot\_backends(pair:\ Pair,\ poly,\ backends:\ Opt{[}Sequence{[}str{]}{]}\ =\ None,\ degree:\ Opt{[}int{]}\ =\ None,\ ax=None)}
+& Max error of each backend against the exact GSVD result, on a log scale. \\
+\texttt{plot\_training(losses:\ Sequence{[}float{]},\ ax=None,\ title:\ str\ =\ training\ loss)}
+& Loss curve, for example from training \texttt{qpsvt.nn.PairFilter} phases. \\
+\end{longtable}
+
+\hypertarget{troubleshooting}{%
+\section{Troubleshooting}\label{troubleshooting}}
+
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{(\columnwidth - 2\tabcolsep) * \real{0.5000}}
+  >{\raggedright\arraybackslash}p{(\columnwidth - 2\tabcolsep) * \real{0.5000}}@{}}
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+Message
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Cause and fix
+\end{minipage} \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot
+\texttt{ValueError:\ ...\ no\ QSP\ phases\ exist} & No QSP phases exist for this
+polynomial. Rescale it: \texttt{0.9\ *\ p} or \texttt{p.normalized()} \\
+\texttt{ValueError:\ polynomial\ has\ no\ definite\ parity} & A coefficient list mixes odd
+and even terms. Pass \texttt{parity=0} or \texttt{1} to project it \\
+\texttt{ValueError:\ a\ plain\ function\ needs\ a\ degree} & \texttt{pair.transform(f)}
+with a plain function: add \texttt{degree=...} \\
+\texttt{ValueError:\ backend\ \textquotesingle{}polar\textquotesingle{}\ does\ not\ support\ even\ polynomials}
+& Only \texttt{exact} and \texttt{reduced} take even polynomials \\
+\texttt{ImportError:\ backend\ \textquotesingle{}qiskit\textquotesingle{}\ needs\ qiskit}
+& \texttt{pip\ install\ "./qpsvt-lib{[}qiskit{]}"} \\
+\texttt{ImportError:\ qpsvt.nn\ needs\ PyTorch} &
+\texttt{pip\ install\ "./qpsvt-lib{[}torch{]}"} \\
+\texttt{ImportError:\ qpsvt.plot\ needs\ matplotlib} &
+\texttt{pip\ install\ "./qpsvt-lib{[}plot{]}"} \\
+\texttt{ValueError:\ A\ and\ B\ must\ have\ the\ same\ number\ of\ columns} & The pair is
+(m × n, p × n) \\
+\texttt{qiskit} or \texttt{full\_stack} is very slow & They simulate full unitaries; keep
+m + p to a few qubits \\
+\end{longtable}
+
+\hypertarget{citation-and-licence}{%
+\section{Citation and licence}\label{citation-and-licence}}
+
+If you use qpsvt, please cite the paper \citep{Ahammad2026QPSVT}. The package is released
+under the MIT licence.

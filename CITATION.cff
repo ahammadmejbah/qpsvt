@@ -1,0 +1,19 @@
+cff-version: 1.2.0
+message: "If you use this code, please cite the accompanying paper."
+title: "qpsvt: a Python package for quantum pairwise singular value transformation"
+authors:
+  - family-names: "Ahammad"
+    given-names: "Mejbah"
+    orcid: "https://orcid.org/0000-0002-8759-0589"
+    affiliation: "Department of Computer Science, American International University-Bangladesh"
+version: "0.2.0"
+date-released: "2026-12-12"
+license: "MIT"
+preferred-citation:
+  type: article
+  title: "QPSVT: Quantum Pairwise Singular Value Transformation"
+  authors:
+    - family-names: "Ahammad"
+      given-names: "Mejbah"
+  journal: "Quantum (submitted)"
+  year: 2026

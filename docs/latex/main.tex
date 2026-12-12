@@ -1,0 +1,123 @@
+\documentclass[10pt,a4paper]{article}
+\usepackage{qsl-template}
+
+%%%%%%%%%% Packages for the user guide (code listings, tables, symbols) %%%%%%%%%%
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{longtable,booktabs,array,calc}
+\usepackage{newunicodechar}
+\usepackage[most]{tcolorbox}
+\providecommand{\tightlist}{\setlength{\itemsep}{0pt}\setlength{\parskip}{0pt}}
+\providecommand{\passthrough}[1]{#1}
+\setcounter{secnumdepth}{3}
+\raggedbottom
+\setcounter{tocdepth}{2}
+
+\usetikzlibrary{calc}
+% ---- macOS Terminal-style windows for code and output ----
+\definecolor{termbg}{HTML}{1E1E1E}
+\definecolor{termtitle}{HTML}{38383A}
+\definecolor{termframe}{HTML}{0F0F10}
+\definecolor{termtitletext}{HTML}{B4B4B8}
+\definecolor{termtext}{HTML}{E8E8E8}
+\definecolor{termkw}{HTML}{FF7AB2}
+\definecolor{termstr}{HTML}{FC6A5D}
+\definecolor{termcm}{HTML}{7F8C98}
+\definecolor{termnum}{HTML}{D0BF69}
+\definecolor{termstr2}{HTML}{FFA657}
+\definecolor{termout}{HTML}{D7F5D3}
+\definecolor{macred}{HTML}{FF5F57}
+\definecolor{macyellow}{HTML}{FEBC2E}
+\definecolor{macgreen}{HTML}{28C840}
+\lstdefinestyle{termcode}{language=Python, basicstyle=\ttfamily\footnotesize\color{termtext},
+  keywordstyle=\color{termkw}\bfseries, commentstyle=\color{termcm}\itshape, stringstyle=\color{termstr2},
+  emph={True,False,None,self}, emphstyle=\color{termkw},
+  breaklines=true, columns=fullflexible, keepspaces=true, showstringspaces=false, upquote=true,
+  aboveskip=0pt, belowskip=0pt}
+\lstdefinestyle{termshell}{style=termcode, language={}, basicstyle=\ttfamily\footnotesize\color{termtext},
+  commentstyle=\color{termcm}, morecomment=[l]{\#}}
+\lstdefinestyle{termout}{basicstyle=\ttfamily\scriptsize\color{termout}, breaklines=true,
+  columns=fullflexible, keepspaces=true, showstringspaces=false, upquote=true, aboveskip=0pt, belowskip=0pt}
+\newcommand{\macdots}{\tikz[baseline=-0.55ex]{\fill[macred] (0,0) circle (0.95mm);
+  \fill[macyellow] (3.2mm,0) circle (0.95mm); \fill[macgreen] (6.4mm,0) circle (0.95mm);}}
+\tcbset{macwindow/.style={enhanced, breakable, listing only, colback=termbg, colframe=termframe,
+  colbacktitle=termtitle, coltitle=termtitletext, arc=2.2mm, boxrule=0.5pt, titlerule=0pt,
+  toptitle=1.3mm, bottomtitle=1.3mm, left=7pt, right=7pt, top=5pt, bottom=5pt,
+  fonttitle=\ttfamily\scriptsize, before skip=8pt, after skip=10pt,
+  drop fuzzy shadow=black!45}}
+\newtcblisting{maccode}[2][]{macwindow, #1, listing engine=listings, listing options={style=termcode},
+  title={\macdots\hfill #2\hfill\phantom{\macdots}}}
+\newtcblisting{macshell}[2][]{macwindow, #1, listing engine=listings, listing options={style=termshell},
+  title={\macdots\hfill #2\hfill\phantom{\macdots}}}
+\newtcblisting{macout}[2][]{macwindow, #1, listing engine=listings, listing options={style=termout},
+  before skip=-3pt, title={\macdots\hfill #2\hfill\phantom{\macdots}}}
+\newtcolorbox{notebox}{colback=yellow!6, colframe=orange!70!black, boxrule=0.5pt, leftrule=2pt, arc=0pt,
+  left=6pt, right=6pt, top=4pt, bottom=4pt, fontupper=\small}
+
+% Greek and mathematical symbols written directly in the text
+\newunicodechar{α}{\ensuremath{\alpha}}
+\newunicodechar{ε}{\ensuremath{\varepsilon}}
+\newunicodechar{θ}{\ensuremath{\theta}}
+\newunicodechar{κ}{\ensuremath{\kappa}}
+\newunicodechar{λ}{\ensuremath{\lambda}}
+\newunicodechar{μ}{\ensuremath{\mu}}
+\newunicodechar{ρ}{\ensuremath{\rho}}
+\newunicodechar{σ}{\ensuremath{\sigma}}
+\newunicodechar{Π}{\ensuremath{\Pi}}
+\newunicodechar{±}{\ensuremath{\pm}}
+\newunicodechar{²}{\ensuremath{^{2}}}
+\newunicodechar{·}{\ensuremath{\cdot}}
+\newunicodechar{×}{\ensuremath{\times}}
+\newunicodechar{Õ}{\ensuremath{\tilde{O}}}
+\newunicodechar{‖}{\ensuremath{\|}}
+\newunicodechar{−}{\ensuremath{-}}
+\newunicodechar{∞}{\ensuremath{\infty}}
+\newunicodechar{≤}{\ensuremath{\leq}}
+\newunicodechar{≥}{\ensuremath{\geq}}
+\newunicodechar{⊄}{\ensuremath{\not\subseteq}}
+\newunicodechar{⟨}{\ensuremath{\langle}}
+\newunicodechar{⟩}{\ensuremath{\rangle}}
+
+%%%%%%%%%% Title Section %%%%%%%%%%
+\title{\bfseries qpsvt: A Python Package for Quantum Pairwise Singular Value Transformation\\[0.3em]
+\large User Guide, Version 0.2.0}
+
+%%%%%%%%%% Author(s) %%%%%%%%%%
+\AuthorsBlock
+{% No empthy line here
+  \Author{Mejbah Ahammad\,\textsuperscript{1}\orcid{0000-0002-8759-0589}}{1}
+}
+{% No empthy line here
+  \Affil{1}{Department of Computer Sciences, American International University - Bangladesh, Bangladesh, Dhaka-1229, Bangladesh.}
+}
+{corresponding.ahammadmejbah@aiub.edu}
+
+\begin{document}
+
+\maketitle
+
+
+%%%%%%%%%% Abstract %%%%%%%%%%
+\abstract{qpsvt is a Python package for quantum pairwise singular value transformation (QPSVT): it applies a
+polynomial to the generalized singular values of a matrix pair $(A, B)$, with $B$ allowed to be singular, and
+estimates divergences between two quantum states, without inverting either matrix or either state. The package
+simulates the algorithm at six levels, from the exact generalized singular value decomposition to a Qiskit
+circuit and a full simulation built from a block encoding of $M = [A; B]$, behind one interface modelled on
+PyTorch: a \texttt{Pair} object, reusable transformation modules, a functional interface, switchable backends
+and quantum signal processing phases that can be trained with automatic differentiation. This guide explains
+the concepts, documents every module, and gives 27 worked examples whose printed output was produced by running
+them when this document was compiled.}
+
+\keywords{quantum singular value transformation; quantum signal processing; generalized singular value
+decomposition; quantum divergences; Python; PyTorch; Qiskit}
+
+\tableofcontents
+\newpage
+
+\input{body.tex}
+
+%%%%%%%%%% References %%%%%%%%%%
+\bibliographystyle{unsrtnat}
+\bibliography{references}
+
+\end{document}

@@ -1,0 +1,25 @@
+site_name: qpsvt
+site_description: Quantum pairwise singular value transformation in Python
+theme:
+  name: material
+nav:
+  - Home: index.md
+  - Quick start: quickstart.md
+  - Concepts: concepts.md
+  - API reference: api.md
+plugins:
+  - search
+  - mkdocstrings:
+      handlers:
+        python:
+          paths: [src]
+          options:
+            docstring_style: numpy
+            show_source: false
+markdown_extensions:
+  - pymdownx.arithmatex:
+      generic: true
+  - admonition
+  - tables
+extra_javascript:
+  - https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js

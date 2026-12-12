@@ -1,0 +1,136 @@
+
+% qsl-template.sty
+% rzor
+
+\NeedsTeXFormat{LaTeX2e}
+\ProvidesPackage{qsl-template}[2026/10/20 Quantum Sensing Linz abstract template]
+
+% ===== Packages =====
+\RequirePackage[margin=2cm]{geometry}
+\RequirePackage[T1]{fontenc}
+\RequirePackage{lmodern}
+\RequirePackage{amsmath,amssymb}
+\RequirePackage{ragged2e}
+\RequirePackage{float}
+\RequirePackage{graphicx}
+\RequirePackage{caption}
+\captionsetup{font=small}
+\RequirePackage[numbers,sort&compress]{natbib}
+\RequirePackage[colorlinks=true,linkcolor=black,citecolor=black,urlcolor=black]{hyperref}
+\RequirePackage{titlesec}
+
+% ===== Heading formatting =====
+
+% Section: normal size, bold, upright
+\titleformat{\section}
+  {\normalfont\normalsize\bfseries}
+  {\thesection}
+  {0.5em}
+  {}
+
+% Subsection: normal size, bold, upright
+\titleformat{\subsection}
+  {\normalfont\normalsize\bfseries}
+  {\thesubsection}
+  {0.5em}
+  {}
+
+% Subsubsection: normal size, italic, not bold
+\titleformat{\subsubsection}
+  {\normalfont\normalsize\itshape}
+  {\thesubsubsection}
+  {0.5em}
+  {}
+
+% Heading spacing
+\titlespacing{\section}
+  {0pt}{0.8em}{0.4em}
+
+\titlespacing{\subsection}
+  {0pt}{0.6em}{0.3em}
+
+\titlespacing{\subsubsection}
+  {0pt}{0.5em}{0.2em}
+
+% ===== Global paragraph settings =====
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{0.5em}
+
+% ===== Author helpers =====
+
+% Do not automatically append affiliation numbers.
+% Place numbers manually before ORCID icons in the author block.
+\newcommand{\Author}[2]{%
+  #1%
+}
+
+\newcommand{\AuthorSep}{,\allowbreak\space}
+\newcommand{\AuthorLastSep}{,\allowbreak\space and~}
+
+% Affiliation formatting
+\newcommand{\Affil}[2]{%
+  \small\textsuperscript{#1}#2%
+}
+
+\newcommand{\AffilSep}{\\}
+
+% Corresponding email helper
+\newcommand{\CorrEmail}[1]{%
+  \small\texttt{#1}%
+}
+
+% ===== ORCID icon =====
+% Clickable ORCID logo; height follows author text.
+% Keep orcid.pdf in the project directory.
+\DeclareRobustCommand{\orcid}[1]{%
+  \href{https://orcid.org/#1}{%
+    \raisebox{-0.15ex}{%
+      \includegraphics[height=1.2ex]{orcid.pdf}%
+    }%
+  }%
+}
+
+% ===== Authors block =====
+% Arguments:
+% #1 = author names
+% #2 = affiliations
+% #3 = email list
+\newcommand{\AuthorsBlock}[3]{%
+  \author{%
+    \parbox{0.95\textwidth}{%
+      \centering
+      \leavevmode
+      #1\\[0.4em]%
+      #2\\[0.2em]%
+      {\small #3}%
+    }%
+  }%
+  \date{}%
+}
+
+% ===== Abstract formatting =====
+\makeatletter
+\renewcommand{\abstract}[1]{%
+  \vspace{-0.5em}%
+  \noindent{\bfseries Abstract\par}
+  \vspace{0.4em}%
+  \begingroup
+    \small
+    \setlength{\parindent}{0pt}%
+    \setlength{\parskip}{0.4em}%
+    \justifying
+    \noindent\ignorespaces
+    #1\par
+  \endgroup
+  \vspace{1.3em}%
+}
+\makeatother
+
+% ===== Keywords formatting =====
+\newcommand{\keywords}[1]{%
+  \par\vspace{0.3em}%
+  \noindent\textbf{Keywords}\par
+  \vspace{0.2em}%
+  {\small #1\par}%
+  \vspace{0.8em}%
+}
