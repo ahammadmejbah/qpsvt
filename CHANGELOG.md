@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- The source archive now includes `tests/conftest.py`, the reference tests and the examples
+  (`MANIFEST.in`), so all 116 tests run from the sdist. The 0.2.0 sdist lacked them.
+
 ## 0.2.0 (12 December 2026)
 
 First release as an installable package, built from the research code v1.1.
