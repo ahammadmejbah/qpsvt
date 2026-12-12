@@ -1,7 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.2.1 (12 December 2026)
 
+- Zenodo DOI (10.5281/zenodo.25123691): README badge and software BibTeX, `CITATION.cff`, and
+  project URLs on PyPI (repository, issues, user guide, DOI). The README figure now shows on PyPI.
 - The source archive now includes `tests/conftest.py`, the reference tests and the examples
   (`MANIFEST.in`), so all 116 tests run from the sdist. The 0.2.0 sdist lacked them.
 
