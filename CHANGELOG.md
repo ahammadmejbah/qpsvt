@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.0 (13 December 2026)
 
 New
 - `qpsvt.pennylane` (optional, `pip install "qpsvt[pennylane]"`): `PairQSVT` builds the QPSVT circuit
