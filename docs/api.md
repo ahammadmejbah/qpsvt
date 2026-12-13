@@ -38,6 +38,10 @@
 
 ::: qpsvt.nn
 
+## PennyLane circuits
+
+::: qpsvt.pennylane
+
 ## Plots (matplotlib)
 
 ::: qpsvt.plot

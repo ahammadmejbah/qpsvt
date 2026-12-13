@@ -10,7 +10,7 @@ Transform the generalized spectrum of a matrix pair, and compare two quantum sta
 [![PyPI](https://img.shields.io/pypi/v/qpsvt.svg)](https://pypi.org/project/qpsvt/)
 [![Python](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12%20%7C%203.13-blue.svg)](https://pypi.org/project/qpsvt/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-116%20passing-brightgreen.svg)](#testing)
+[![Tests](https://img.shields.io/badge/tests-141%20passing-brightgreen.svg)](#testing)
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25123691.svg)](https://doi.org/10.5281/zenodo.25123691)
 [![Code style: ruff](https://img.shields.io/badge/code%20style-ruff-261230.svg)](https://github.com/astral-sh/ruff)
 
@@ -48,9 +48,9 @@ GSVD down to a gate-level Qiskit circuit, behind one API designed to feel like *
 - 🎛️ **Polynomial library with automatic QSP phases.** `erf`, `sign`, `step`, `threshold`, `power`, or any function you supply. Phases are solved on first use and cached.
 - ⚛️ **Quantum state divergences with singular states.** D<sub>max</sub>, the Hilbert metric, geometric Rényi divergences and maximal f-divergences, even when σ is not full rank.
 - 🔥 **Trainable QSP phases in PyTorch.** Learn a filter by gradient descent; anything the optimiser reaches is implementable by construction.
-- 🔌 **Real circuits.** Export the transformation as a Qiskit circuit with projector oracles.
+- 🔌 **Real circuits.** Export the transformation as a Qiskit circuit with projector oracles, or run it as a PennyLane `qml.QSVT` circuit with shots and parameter-shift gradients.
 - 📊 **Plotting built in.** Spectra, filters, matrices, phase estimation and backend comparisons in one line each.
-- ✅ **Thoroughly tested.** 116 tests on Linux and Windows, Python 3.10 to 3.13, with every backend checked against the exact result.
+- ✅ **Thoroughly tested.** 141 tests on Linux and Windows, Python 3.10 to 3.13, with every backend checked against the exact result.
 
 ## Installation
 
@@ -63,6 +63,7 @@ The core package needs only NumPy and SciPy. Optional extras add the heavier int
 | Command | Adds |
 |---|---|
 | `pip install "qpsvt[qiskit]"` | Qiskit circuit backend |
+| `pip install "qpsvt[pennylane]"` | PennyLane circuits (`qpsvt.pennylane`) and the `pennylane` backend |
 | `pip install "qpsvt[torch]"` | Trainable QSP phases (`qpsvt.nn`) |
 | `pip install "qpsvt[plot]"` | Plotting (`qpsvt.plot`, matplotlib) |
 | `pip install "qpsvt[all]"` | All of the above |
@@ -145,6 +146,7 @@ they simulate.
 | `projector` | The same sequence on the full (m + p)-dimensional register, then mapped back | odd |
 | `polar` | Ordinary QSVT on the top block of the polar factor Q | odd |
 | `qiskit` | A Qiskit circuit with projector oracles, simulated as an `Operator` | odd |
+| `pennylane` | A PennyLane QSVT circuit (`PCPhase` projectors, one LCU qubit for the real part), read with `qml.matrix` | both |
 | `full_stack` | Every layer from a block encoding of M: threshold-QSVT reflection, controlled projectors, LCU | odd |
 
 ```python
@@ -159,7 +161,7 @@ qpsvt.set_default_backend("projector")       # change it globally
 qpsvt.register_backend("mine", my_function)  # or plug in your own
 ```
 
-`qiskit` and `full_stack` simulate full unitaries, so keep them to a few qubits.
+`qiskit`, `pennylane` and `full_stack` simulate full unitaries, so keep them to a few qubits.
 
 ### Comparing two quantum states
 
@@ -201,6 +203,32 @@ qpsvt.PairSVT(phases=model.phases_numpy())(pair)     # run the learned phases on
 
 Because the model *is* a phase sequence, every filter it learns can be implemented on a quantum
 computer. There is no fitting step that could fail afterwards.
+
+### PennyLane circuits
+
+`qpsvt.pennylane` (needs the `pennylane` extra) writes the pair transformation as PennyLane QSVT:
+the input-side projector is `qml.PCPhase(phi, dim=rank M)`, the output-side one
+`qml.PCPhase(phi, dim=m)`, and the block encoding is a unitary whose top-left block has the
+generalized cosines as singular values.
+
+```python
+import pennylane as qml
+from qpsvt.pennylane import PairQSVT, train_phases
+
+circ = PairQSVT(pair)
+circ.matrix(f.phases)                              # U f(C) W*, from qml.matrix of the circuit
+circ(f.phases, x)                                  # U f(C) W* x, from the QNode's output state
+circ.specs(f.phases)                               # gate counts
+
+hw = PairQSVT(pair, device=qml.device("lightning.qubit", wires=circ.wires))
+probs, success = hw.output_probabilities(f.phases, x, shots=1000)   # sampled, as on hardware
+
+p, losses = train_phases(pair, loss_fn, degree=9)  # learn phases with qml.AdamOptimizer
+```
+
+Use `circ.ops(phases)` inside your own QNodes. The circuit is differentiable in the phases with
+autograd, JAX and PyTorch (backprop), and with parameter-shift on `default.qubit` and
+`lightning.qubit`. See [`docs/pennylane.md`](docs/pennylane.md).
 
 ### Plotting
 
@@ -244,6 +272,7 @@ derivation, with proofs, is in the accompanying paper.
 | [`04_qiskit_circuit.py`](examples/04_qiskit_circuit.py) | Build and simulate the Qiskit circuit |
 | [`05_lda.py`](examples/05_lda.py) | Linear discriminant analysis with a singular within-class scatter |
 | [`06_plots.py`](examples/06_plots.py) | Spectrum, filter, transformed matrix and phase estimation plots |
+| [`07_pennylane.py`](examples/07_pennylane.py) | Run the circuit in PennyLane, sample it with shots, train phases |
 
 ## Documentation
 
@@ -257,8 +286,8 @@ pip install -e ".[all,test]"
 pytest
 ```
 
-The suite has **116 tests**: 71 for the package API, and 45 reference tests carried over from the
-original research code. Tests for Qiskit, PyTorch, matplotlib and scikit-learn are skipped
+The suite has **141 tests**: 96 for the package API, and 45 reference tests carried over from the
+original research code. Tests for Qiskit, PennyLane, PyTorch, matplotlib and scikit-learn are skipped
 automatically when those packages are not installed. CI runs on Ubuntu (Python 3.10 to 3.13) and
 Windows.
 
@@ -276,6 +305,7 @@ qpsvt/
 │   ├── estimate.py      # phase estimation of the spectrum
 │   ├── lda.py           # PairLDA
 │   ├── nn.py            # trainable phases (PyTorch)
+│   ├── pennylane.py     # PennyLane QSVT circuit, shots, gradients
 │   ├── plot.py          # visualisation (matplotlib)
 │   └── datasets.py      # test pairs and random states
 ├── examples/            # runnable scripts

@@ -18,9 +18,11 @@ name           what is simulated                                                
 ``polar``      ordinary QSVT on the top block of the polar factor Q = sgn(M)               odd
 ``qiskit``     a Qiskit circuit with projector oracles, simulated as an Operator            odd
 ``full_stack`` every layer from a block encoding of M (threshold QSVT reflection, LCU)     odd
+``pennylane``  ``qml.QSVT`` circuit (PCPhase projectors, LCU real part), read from         both
+               ``qml.matrix``; see :mod:`qpsvt.pennylane`
 =============  =========================================================================  ======
 
-``qiskit`` and ``full_stack`` simulate full unitaries and are only for a handful of qubits.
+``qiskit``, ``pennylane`` and ``full_stack`` simulate full unitaries and are only for a handful of qubits.
 New backends can be added with :func:`register_backend`.
 """
 from __future__ import annotations
@@ -146,4 +148,10 @@ register_backend("reduced", _reduced)
 register_backend("projector", _projector, parities=(1,))
 register_backend("polar", _polar, parities=(1,))
 register_backend("qiskit", _qiskit, parities=(1,), requires="qiskit")
+def _pennylane(pair, poly):
+    from .pennylane import PairQSVT
+    return np.asarray(PairQSVT(pair).matrix(poly.phases))
+
+
 register_backend("full_stack", _full_stack, parities=(1,))
+register_backend("pennylane", _pennylane, requires="pennylane")

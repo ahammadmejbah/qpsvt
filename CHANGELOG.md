@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+New
+- `qpsvt.pennylane` (optional, `pip install "qpsvt[pennylane]"`): `PairQSVT` builds the QPSVT circuit
+  with `qml.QSVT` and `qml.PCPhase` projectors plus one LCU qubit for the real part; `matrix`,
+  state output, `success_probability`, `output_probabilities` (finite shots), `specs`, `ops` for use
+  inside other QNodes (gate-level by default, `native=True` for one `qml.QSVT`). Differentiable in
+  the phases with autograd, JAX and PyTorch (backprop) and with parameter-shift on any device,
+  `lightning.qubit` included. `train_phases` (PennyLane `AdamOptimizer`), `qsvt_angles`,
+  `full_phases`, `qsp_response`.
+- `pennylane` backend (odd and even polynomials): `pair.transform(f, backend="pennylane")`.
+- `pennylane` extra (PennyLane >= 0.45, also in `all`), 25 tests in `tests/test_pennylane.py` (skipped without
+  PennyLane), `examples/07_pennylane.py`, `docs/pennylane.md`, a CI job with PennyLane, CPU PyTorch and JAX 0.7.1.
+
 ## 0.2.1 (12 December 2026)
 
 - Zenodo DOI (10.5281/zenodo.25123691): README badge and software BibTeX, `CITATION.cff`, and
