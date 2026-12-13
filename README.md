@@ -1,8 +1,8 @@
 <div align="center">
 
-# qpsvt
 
-### Quantum Pairwise Singular Value Transformation for Python
+
+### QPSVT: Quantum Pairwise Singular Value Transformation for Python
 
 Transform the generalized spectrum of a matrix pair, and compare two quantum states,<br>
 **without ever inverting either one.**
