@@ -14,5 +14,7 @@ PyTorch:
 | devices | [backends](concepts.md#backends) |
 | `nn.Parameter` | [`qpsvt.nn.PairFilter`](api.md#trainable-phases-pytorch) (trainable QSP phases) |
 
+Pair transformations also run as PennyLane `qml.QSVT` circuits: see [PennyLane](pennylane.md).
+
 Start with the [quick start](quickstart.md), or read the [concepts](concepts.md) for the
 mathematics behind each object.

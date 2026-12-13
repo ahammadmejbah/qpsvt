@@ -14,7 +14,8 @@ Quick start::
 
 Main objects: :class:`Pair`, :class:`PairSVT`, the :mod:`qpsvt.poly` constructors,
 :mod:`qpsvt.functional`, :mod:`qpsvt.divergences`, :func:`estimate_spectrum`, :class:`PairLDA`,
-and (with PyTorch installed) :mod:`qpsvt.nn` for trainable phases.
+(with PyTorch installed) :mod:`qpsvt.nn` for trainable phases, and (with PennyLane installed)
+:mod:`qpsvt.pennylane` for the circuit as ``qml.QSVT``.
 
 The matrix-level reference functions of the research code (``gsvd``, ``qpsvt_two_projector``, ...)
 are still exported under their old names.

@@ -6,6 +6,7 @@ nav:
   - Home: index.md
   - Quick start: quickstart.md
   - Concepts: concepts.md
+  - PennyLane: pennylane.md
   - API reference: api.md
 plugins:
   - search
